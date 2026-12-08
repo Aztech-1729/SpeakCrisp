@@ -49,6 +49,7 @@ pub(super) struct ChunkedDecode<'a> {
     mark: CancelMark,
     setup: ChunkSetup,
     model_id: String,
+    vad_backend: VadBackend,
     chunker: Chunker,
     transcripts: Vec<Transcript>,
     /// The first run that failed or was cancelled; nothing more is decoded
@@ -71,6 +72,7 @@ impl<'a> ChunkedDecode<'a> {
             mark,
             setup,
             model_id: model_id.to_string(),
+            vad_backend: backend,
             chunker: Chunker::new(Box::new(move || create_detector(backend, &app_handle))),
             transcripts: Vec::new(),
             failure: None,
@@ -150,10 +152,13 @@ impl<'a> ChunkedDecode<'a> {
             let run_options = self.setup.resolve(self.tm, &chunk).run_options.clone();
             let audio_secs = chunk.len() as f64 / 16_000.0;
             let started = Instant::now();
-            match self
-                .tm
-                .run_batch(self.mark, chunk, &run_options, &self.model_id)
-            {
+            match self.tm.run_chunk(
+                self.mark,
+                chunk,
+                &run_options,
+                &self.model_id,
+                self.vad_backend,
+            ) {
                 Ok(transcript) => {
                     self.transcripts.push(transcript);
                     // Real-time factor: audio seconds decoded per second of

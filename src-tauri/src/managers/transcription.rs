@@ -39,10 +39,13 @@ mod chunked;
 mod job;
 mod live;
 pub mod policy;
+mod recovery;
 
 pub use job::ChunkControl;
 
 const STREAM_PERF_LOG_INTERVAL: Duration = Duration::from_secs(5);
+const PARAKEET_V2_QUANTIZED_PREFIX: &str =
+    "handy-computer/parakeet-tdt-0.6b-v2-gguf/parakeet-tdt-0.6b-v2-Q";
 
 pub(crate) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -735,16 +738,24 @@ impl TranscriptionManager {
         Ok(Some(elapsed))
     }
 
-    /// Start warming the small Parakeet model while the Windows desktop is idle.
-    pub(crate) fn prepare_startup_model(&self) {
+    /// Load the selected Parakeet model in the background before dictation.
+    pub(crate) fn prepare_selected_model(&self) {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
         let settings = get_settings(&self.app_handle);
         if settings.onboarding_completed
             && settings.model_unload_timeout != ModelUnloadTimeout::Immediately
-            && settings.transcribe_accelerator != TranscribeAcceleratorSetting::Cpu
             && settings
                 .selected_model
-                .starts_with("handy-computer/parakeet-tdt-0.6b-v2-gguf/parakeet-tdt-0.6b-v2-Q")
+                .starts_with(PARAKEET_V2_QUANTIZED_PREFIX)
+            && self
+                .model_manager
+                .get_model_info(&settings.selected_model)
+                .is_some_and(|model| model.is_downloaded)
         {
+            // CPU users benefit from moving the model load off the first
+            // dictation. The warm-up decode itself runs only on Vulkan.
             self.queue_model_load(false, true);
         }
     }

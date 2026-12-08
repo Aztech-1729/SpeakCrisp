@@ -1146,9 +1146,9 @@ pub fn run(cli_args: CliArgs) {
                 let _ = crate::managers::transcription::get_available_accelerators(&tm);
             });
 
-            if cfg!(target_os = "windows") {
-                app_handle.state::<Arc<TranscriptionManager>>().prepare_startup_model();
-            }
+            app_handle
+                .state::<Arc<TranscriptionManager>>()
+                .prepare_selected_model();
 
             // Permission onboarding always opens the window.
             let should_force_show = should_force_show_permissions_window(&app_handle);

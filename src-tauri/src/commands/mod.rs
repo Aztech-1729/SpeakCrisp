@@ -3,10 +3,12 @@ pub mod history;
 pub mod models;
 pub mod transcription;
 
+use crate::managers::transcription::TranscriptionManager;
 use crate::settings::{
     get_settings, update_checks_forced_disabled, write_settings, AppSettings, LogLevel,
 };
 use crate::utils::cancel_current_operation;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -203,5 +205,7 @@ pub fn complete_onboarding(app: AppHandle) -> Result<(), String> {
     let mut settings = crate::settings::get_settings(&app);
     settings.onboarding_completed = true;
     crate::settings::write_settings(&app, settings);
+    app.state::<Arc<TranscriptionManager>>()
+        .prepare_selected_model();
     Ok(())
 }
