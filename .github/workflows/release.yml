@@ -48,6 +48,10 @@ jobs:
             exit 0
           fi
           if draft=$(gh release view "$tag" --json databaseId,isDraft 2>/dev/null); then
+            if jq -e '.isDraft == false' <<<"$draft" >/dev/null; then
+              echo "$tag is already published. Skipping the release build."
+              exit 0
+            fi
             id=$(jq -er 'select(.isDraft) | .databaseId' <<<"$draft")
           else
             id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
@@ -60,6 +64,7 @@ jobs:
 
   windows:
     needs: prepare
+    if: ${{ inputs.stage-rebuild || needs.prepare.outputs.release-id != '' }}
     permissions:
       contents: write
     uses: ./.github/workflows/build.yml
