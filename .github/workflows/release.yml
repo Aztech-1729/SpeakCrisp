@@ -1,0 +1,90 @@
+name: Release SpeakCrisp
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.draft.outputs.id }}
+      release-tag: ${{ steps.draft.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - name: Validate version and create draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          tag="v$version"
+          test "$RELEASE_TAG" = "$tag"
+          test "$(jq -r .version package.json)" = "$version"
+          test "$(sed -n '/^version = "/{s/^version = "\(.*\)"/\1/p;q;}' src-tauri/Cargo.toml)" = "$version"
+          if draft=$(gh release view "$tag" --json databaseId,isDraft 2>/dev/null); then
+            id=$(jq -er 'select(.isDraft) | .databaseId' <<<"$draft")
+          else
+            id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$tag" -f name="SpeakCrisp $version" \
+              -F draft=true -f body="$(cat "src/content/release-notes/$version.md")" --jq .id)
+          fi
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: prepare
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      platform: windows-2022
+      target: x86_64-pc-windows-msvc
+      build-args: --bundles nsis --features signed-updates --config src-tauri/tauri.release.conf.json
+      asset-prefix: speakcrisp
+      sign-updates: true
+      release-id: ${{ needs.prepare.outputs.release-id }}
+      ref: refs/tags/${{ needs.prepare.outputs.release-tag }}
+    secrets: inherit
+
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify updater manifest and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
+          gh release download "$tag" --pattern latest.json
+          installer=$(jq -er --arg version "$version" --arg prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" '
+            select(.version == $version)
+            | .platforms."windows-x86_64"
+            | select(.signature | length > 0)
+            | .url | select(startswith($prefix) and endswith(".exe")) | split("/") | last
+          ' latest.json)
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$installer"
+          gh release edit "$tag" --draft=false --latest
