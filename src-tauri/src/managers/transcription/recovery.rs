@@ -12,7 +12,7 @@ use crate::managers::audio::create_detector;
 use crate::settings::VadBackend;
 
 const RATE: usize = WHISPER_SAMPLE_RATE as usize;
-const MIN_CHUNK_SAMPLES: usize = 20 * RATE;
+pub(super) const MIN_CHUNK_SAMPLES: usize = 20 * RATE;
 const MIN_GAP_MS: i64 = 4500;
 const BOUNDARY_MARGIN_MS: i64 = 300;
 

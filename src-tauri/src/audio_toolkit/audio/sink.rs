@@ -2,6 +2,8 @@ use std::sync::{mpsc, Arc};
 
 use handy_recorder::{AudioChunk, Sink};
 
+use super::rumble::RumbleFilter;
+
 use crate::audio_toolkit::{
     audio::AudioVisualiser,
     constants,
@@ -84,6 +86,8 @@ pub struct CapturedAudio {
 pub struct CaptureSink {
     vad: CaptureVad,
     policy: VadPolicy,
+    rumble_filter: Option<RumbleFilter>,
+    filtered_frame: Vec<f32>,
     visualizer: AudioVisualiser,
     on_levels: LevelCallback,
     on_audio: AudioFrameCallback,
@@ -104,6 +108,7 @@ impl CaptureSink {
     pub fn new(
         mut vad: CaptureVad,
         policy: VadPolicy,
+        filter_rumble: bool,
         on_levels: LevelCallback,
         on_audio: AudioFrameCallback,
         ready: mpsc::Sender<()>,
@@ -114,6 +119,12 @@ impl CaptureSink {
             vad.detector.reset();
         }
         Self {
+            filtered_frame: if filter_rumble {
+                Vec::with_capacity(vad.frame_samples())
+            } else {
+                Vec::new()
+            },
+            rumble_filter: filter_rumble.then(RumbleFilter::new),
             vad,
             policy,
             visualizer: AudioVisualiser::new(
@@ -183,7 +194,19 @@ impl Sink for CaptureSink {
         }
 
         // Mono by construction: the recorder mixes down or picks one channel.
-        let real = &chunk.samples[..chunk.valid_frames];
+        let samples = if let Some(filter) = &mut self.rumble_filter {
+            self.filtered_frame.clear();
+            self.filtered_frame.extend(
+                chunk.samples[..chunk.valid_frames]
+                    .iter()
+                    .map(|&sample| filter.filter(sample)),
+            );
+            self.filtered_frame.resize(chunk.samples.len(), 0.0);
+            self.filtered_frame.as_slice()
+        } else {
+            chunk.samples
+        };
+        let real = &samples[..chunk.valid_frames];
         if let Some(levels) = self.visualizer.feed(real) {
             (self.on_levels)(levels);
         }
@@ -198,8 +221,8 @@ impl Sink for CaptureSink {
         match self
             .vad
             .detector
-            .push_frame(chunk.samples)
-            .unwrap_or(VadFrame::Speech(chunk.samples))
+            .push_frame(samples)
+            .unwrap_or(VadFrame::Speech(samples))
         {
             VadFrame::Speech(frame) => Self::emit(&mut self.samples, &self.on_audio, frame),
             VadFrame::Noise => {}

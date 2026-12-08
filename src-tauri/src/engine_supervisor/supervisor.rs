@@ -1024,8 +1024,14 @@ impl Owner {
                     error!("Live transcription callback panicked");
                 }
             }
-            Ok(other) => warn!("Stream feed failed: {}", unexpected(&other)),
-            Err(Failure::Remote(message)) => warn!("Stream feed failed: {}", message),
+            Ok(other) => {
+                warn!("Stream feed failed: {}", unexpected(&other));
+                self.end_stream();
+            }
+            Err(Failure::Remote(message)) => {
+                warn!("Stream feed failed: {}", message);
+                self.end_stream();
+            }
             // Later feeds are skipped, and finalize reports the cancel.
             Err(Failure::Cancelled) => {}
             Err(failure) => {
@@ -1693,6 +1699,26 @@ mod tests {
             transcript.text
         );
         assert!(engine.loaded().is_some());
+        set_fault(None, false);
+    }
+
+    #[test]
+    #[ignore = "requires a streaming model and speech fixture"]
+    fn rejected_stream_feed_uses_batch_and_keeps_the_model_loaded() {
+        set_fault(Some("remote@feed"), false);
+        let engine = EngineSupervisor::new(true);
+        engine.load(spec()).unwrap();
+        let pcm = test_pcm();
+        assert!(stream_all(&engine, &pcm).unwrap().is_none());
+        assert!(engine.loaded().is_some());
+        let batch = engine
+            .transcribe(pcm.clone(), RunOptions::default())
+            .unwrap();
+        assert!(!batch.text.trim().is_empty());
+
+        // The one-shot fault has fired. The same worker can stream again.
+        let live = stream_all(&engine, &pcm).unwrap().unwrap();
+        assert!(!live.text.full.trim().is_empty());
         set_fault(None, false);
     }
 

@@ -593,6 +593,10 @@
         "remove": "Rimuovi {{word}}",
         "duplicate": "\"{{word}}\" esiste già"
       },
+      "micRumbleFilter": {
+        "title": "Filtro per il rumore a bassa frequenza del microfono",
+        "description": "Riduce il rumore a bassa frequenza del microfono durante la dettatura e l’anteprima in diretta."
+      },
       "voiceActivityDetection": {
         "title": "Rilevamento dell'attività vocale",
         "description": "Filtra il silenzio dalle registrazioni. I modelli che supportano lo streaming utilizzano una coda VAD più lunga; disabilitando la VAD si registra l'audio grezzo."

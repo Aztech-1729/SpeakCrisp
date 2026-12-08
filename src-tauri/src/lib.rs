@@ -747,6 +747,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_append_trailing_space_setting,
             shortcut::change_lazy_stream_close_setting,
             shortcut::change_vad_enabled_setting,
+            shortcut::change_mic_rumble_filter_setting,
             shortcut::change_long_form_chunking_setting,
             shortcut::change_vad_backend_setting,
             shortcut::change_filler_word_removal_enabled_setting,
@@ -1130,25 +1131,20 @@ pub fn run(cli_args: CliArgs) {
                 settings.overlay_style != settings::OverlayStyle::None,
             );
 
-            // Pre-warm GPU/accelerator enumeration on a background thread. The first
-            // device listing opens the GPU, which on macOS loads ggml's Metal library
-            // and compiles it when the system shader cache does not have it yet, so it
-            // stays off the startup path. get_available_accelerators then enumerates
-            // ORT execution providers and transcribe-cpp compute devices; without this
-            // the cost is paid synchronously when the user first opens Advanced
-            // settings, freezing the UI. The device list is kept by the
-            // transcription engine and refreshed by every worker it starts that may
-            // use the GPU (CPU-only workers can't see it).
-            let devices_app_handle = app_handle.clone();
-            std::thread::spawn(move || {
-                let tm = devices_app_handle.state::<Arc<TranscriptionManager>>();
-                crate::managers::transcription::report_compute_devices(&tm);
-                let _ = crate::managers::transcription::get_available_accelerators(&tm);
-            });
-
-            app_handle
+            // A GPU model worker discovers devices while it loads. Start a
+            // separate probe only when no such preload is running, so both
+            // workers don't initialize the graphics backend at once.
+            if !app_handle
                 .state::<Arc<TranscriptionManager>>()
-                .prepare_selected_model();
+                .prepare_selected_model()
+            {
+                let devices_app_handle = app_handle.clone();
+                std::thread::spawn(move || {
+                    let tm = devices_app_handle.state::<Arc<TranscriptionManager>>();
+                    crate::managers::transcription::report_compute_devices(&tm);
+                    let _ = crate::managers::transcription::get_available_accelerators(&tm);
+                });
+            }
 
             // Permission onboarding always opens the window.
             let should_force_show = should_force_show_permissions_window(&app_handle);

@@ -593,6 +593,10 @@
         "remove": "Xóa {{word}}",
         "duplicate": "\"{{word}}\" đã tồn tại"
       },
+      "micRumbleFilter": {
+        "title": "Bộ lọc tiếng ù tần số thấp của micrô",
+        "description": "Giảm tiếng ồn tần số thấp của micrô khi đọc chính tả và xem trước trực tiếp."
+      },
       "voiceActivityDetection": {
         "title": "Phát hiện hoạt động giọng nói",
         "description": "Lọc bỏ khoảng lặng khỏi bản ghi. Các mô hình hỗ trợ truyền trực tiếp dùng đuôi VAD dài hơn; tắt VAD sẽ ghi âm thanh thô."

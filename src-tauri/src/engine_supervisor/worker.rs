@@ -202,7 +202,14 @@ fn serve_stream(
         let (response, done) = match request {
             Request::Feed => {
                 if inject_fault("feed", on_gpu) {
-                    write_message(output, &injected_backend_error(), None)?;
+                    let response = if cfg!(debug_assertions)
+                        && std::env::var("HANDY_WORKER_FAULT").as_deref() == Ok("remote@feed")
+                    {
+                        Response::Error("injected rejected feed".into())
+                    } else {
+                        injected_backend_error()
+                    };
+                    write_message(output, &response, None)?;
                     continue;
                 }
                 match stream.feed(&pcm) {
@@ -353,7 +360,8 @@ fn load(
 }
 
 /// Debug-build fault injection for exercising crash/hang recovery:
-/// `HANDY_WORKER_FAULT=<abort|segv|hang|backend>@<init|list|load|run|feed|finalize>`
+/// `HANDY_WORKER_FAULT=<abort|segv|hang|backend>@<init|list|load|run|feed|finalize>`.
+/// `remote@feed` simulates a rejected feed without losing the worker.
 /// (`abort` is what `GGML_ASSERT` ends in, `segv` a real invalid memory write,
 /// `backend` a backend error such as a lost device, which returns true so the
 /// caller answers with it; only at `run`, `feed` and `finalize`)
@@ -403,7 +411,7 @@ fn inject_fault(stage: &str, on_gpu: bool) -> bool {
         "hang" => loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         },
-        "backend" => true,
+        "backend" | "remote" => true,
         _ => false,
     }
 }

@@ -593,6 +593,10 @@
         "remove": "Remove {{word}}",
         "duplicate": "\"{{word}}\" already exists"
       },
+      "micRumbleFilter": {
+        "title": "Microphone Rumble Filter",
+        "description": "Reduces low-frequency microphone noise during dictation and live preview."
+      },
       "voiceActivityDetection": {
         "title": "Voice Activity Detection",
         "description": "Filter silence from recordings. Streaming-capable models use a longer VAD tail; disabling VAD records raw audio."

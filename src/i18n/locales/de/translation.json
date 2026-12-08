@@ -593,6 +593,10 @@
         "remove": "{{word}} entfernen",
         "duplicate": "\"{{word}}\" existiert bereits"
       },
+      "micRumbleFilter": {
+        "title": "Filter gegen Mikrofonrumpeln",
+        "description": "Dämpft tieffrequente Mikrofongeräusche beim Diktieren und in der Live-Vorschau."
+      },
       "voiceActivityDetection": {
         "title": "Sprachaktivitätserkennung (VAD)",
         "description": "Filtert Stille aus Aufnahmen. Streamingfähige Modelle verwenden ein längeres VAD-Ende; das Deaktivieren von VAD nimmt Rohaudio auf."

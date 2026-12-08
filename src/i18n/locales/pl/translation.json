@@ -593,6 +593,10 @@
         "remove": "Usuń {{word}}",
         "duplicate": "\"{{word}}\" już istnieje"
       },
+      "micRumbleFilter": {
+        "title": "Filtr niskich częstotliwości mikrofonu",
+        "description": "Ogranicza zakłócenia o niskiej częstotliwości podczas dyktowania i podglądu na żywo."
+      },
       "voiceActivityDetection": {
         "title": "Wykrywanie aktywności głosowej",
         "description": "Odfiltrowuje ciszę z nagrań. Modele obsługujące streaming używają dłuższego marginesu VAD; wyłączenie VAD nagrywa surowy dźwięk."

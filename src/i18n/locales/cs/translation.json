@@ -593,6 +593,10 @@
         "remove": "Odebrat {{word}}",
         "duplicate": "\"{{word}}\" již existuje"
       },
+      "micRumbleFilter": {
+        "title": "Filtr hlubokého hluku mikrofonu",
+        "description": "Při diktování a živém náhledu tlumí nízkofrekvenční hluk z mikrofonu."
+      },
       "voiceActivityDetection": {
         "title": "Detekce hlasové aktivity",
         "description": "Odfiltruje ticho z nahrávek. Modely podporující streaming používají delší doběh VAD; vypnutí VAD nahrává surový zvuk."

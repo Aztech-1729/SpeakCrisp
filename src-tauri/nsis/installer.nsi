@@ -722,6 +722,42 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; The updater can start while the previous app or its decode worker is still
+; exiting. Check the executable itself so a short-lived lock can clear before
+; NSIS tries to replace it. Opening it here does not truncate or modify it.
+Function WaitForExecutableToUnlock
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $2 20
+
+  ${DoWhile} $2 > 0
+    ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${ExitDo}
+    ${EndIf}
+    ; GENERIC_WRITE, share read/write/delete, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x40000000, i 7, p 0, i 3, i 128, p 0) p.r0 ?e'
+    Pop $1
+    ${If} $0 != -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      ${ExitDo}
+    ${EndIf}
+    ; Access denied can also occur while Windows is releasing a mapped image.
+    ${If} $1 != 5
+    ${AndIf} $1 != 32
+    ${AndIf} $1 != 33
+    ${AndIf} $1 != 1224
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 - 1
+    Sleep 250
+  ${Loop}
+
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -730,6 +766,7 @@ Section Install
   !endif
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  Call WaitForExecutableToUnlock
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"

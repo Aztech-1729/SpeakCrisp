@@ -593,6 +593,10 @@
         "remove": "Supprimer {{word}}",
         "duplicate": "\"{{word}}\" existe déjà"
       },
+      "micRumbleFilter": {
+        "title": "Filtre de grondement du microphone",
+        "description": "Réduit les bruits graves du microphone pendant la dictée et l’aperçu en direct."
+      },
       "voiceActivityDetection": {
         "title": "Détection d'activité vocale (VAD)",
         "description": "Filtre le silence des enregistrements. Les modèles compatibles avec le streaming utilisent une marge de détection VAD plus longue ; désactiver le VAD enregistre l'audio brut."

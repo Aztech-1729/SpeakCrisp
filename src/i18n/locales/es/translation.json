@@ -593,6 +593,10 @@
         "remove": "Eliminar {{word}}",
         "duplicate": "\"{{word}}\" ya existe"
       },
+      "micRumbleFilter": {
+        "title": "Filtro de ruido grave del micrófono",
+        "description": "Reduce el ruido de baja frecuencia del micrófono durante el dictado y la vista previa en directo."
+      },
       "voiceActivityDetection": {
         "title": "Detección de actividad de voz",
         "description": "Filtra el silencio de las grabaciones. Los modelos compatibles con streaming usan una cola de VAD más larga; desactivar el VAD graba audio sin procesar."

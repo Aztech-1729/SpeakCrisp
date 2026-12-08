@@ -26,10 +26,11 @@ import { LazyStreamClose } from "../LazyStreamClose";
 import { AirPodsMode } from "../AirPodsMode";
 import { FillerWordRemoval } from "../FillerWordRemoval";
 import { VadBackendSelector } from "../VadBackendSelector";
+import { ToggleSwitch } from "../../ui/ToggleSwitch";
 
 export const AdvancedSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { getSetting } = useSettings();
+  const { getSetting, updateSetting, isUpdating } = useSettings();
   const experimentalEnabled = getSetting("experimental_enabled") || false;
 
   return (
@@ -51,6 +52,15 @@ export const AdvancedSettings: React.FC = () => {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.advanced.groups.transcription")}>
+        <ToggleSwitch
+          checked={getSetting("mic_rumble_filter") ?? false}
+          onChange={(enabled) => updateSetting("mic_rumble_filter", enabled)}
+          isUpdating={isUpdating("mic_rumble_filter")}
+          label={t("settings.advanced.micRumbleFilter.title")}
+          description={t("settings.advanced.micRumbleFilter.description")}
+          descriptionMode="tooltip"
+          grouped
+        />
         <VoiceActivityDetection descriptionMode="tooltip" grouped={true} />
         <LongFormChunking descriptionMode="tooltip" grouped={true} />
         <FillerWordRemoval descriptionMode="tooltip" grouped={true} />

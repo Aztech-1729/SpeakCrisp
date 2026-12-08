@@ -593,6 +593,10 @@
         "remove": "Remover {{word}}",
         "duplicate": "\"{{word}}\" já existe"
       },
+      "micRumbleFilter": {
+        "title": "Filtro de ruído grave do microfone",
+        "description": "Reduz o ruído de baixa frequência do microfone durante o ditado e a prévia em tempo real."
+      },
       "voiceActivityDetection": {
         "title": "Detecção de atividade de voz",
         "description": "Filtra o silêncio das gravações. Modelos com suporte a streaming usam uma cauda de VAD mais longa; desativar o VAD grava o áudio bruto."

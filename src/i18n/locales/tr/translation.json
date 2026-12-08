@@ -593,6 +593,10 @@
         "remove": "{{word}} Kaldır",
         "duplicate": "\"{{word}}\" zaten mevcut"
       },
+      "micRumbleFilter": {
+        "title": "Mikrofon uğultusu filtresi",
+        "description": "Dikte ve canlı önizleme sırasında mikrofondaki düşük frekanslı gürültüyü azaltır."
+      },
       "voiceActivityDetection": {
         "title": "Ses Etkinliği Algılama",
         "description": "Kayıtlardaki sessizliği filtreler. Akış destekli modeller daha uzun bir VAD kuyruğu kullanır; VAD devre dışı bırakıldığında ham ses kaydedilir."

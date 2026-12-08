@@ -593,6 +593,10 @@
         "remove": "{{word}}を削除",
         "duplicate": "「{{word}}」は既に存在します"
       },
+      "micRumbleFilter": {
+        "title": "マイクの低周波ノイズフィルター",
+        "description": "音声入力とライブプレビュー中にマイクの低周波ノイズを抑えます。"
+      },
       "voiceActivityDetection": {
         "title": "音声区間検出 (VAD)",
         "description": "録音から無音部分を除去します。ストリーミング対応モデルはより長い音声検出区間を使用します。VAD を無効にすると音声をそのまま録音します。"

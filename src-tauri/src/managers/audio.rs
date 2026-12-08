@@ -807,6 +807,12 @@ impl AudioRecordingManager {
 
     /* ---------- VAD --------------------------------------------------------- */
 
+    pub(crate) fn needs_vad_preload(&self) -> bool {
+        self.vad
+            .try_lock()
+            .is_ok_and(|slot| matches!(*slot, VadSlot::Unloaded))
+    }
+
     pub fn preload_vad(&self) -> Result<(), anyhow::Error> {
         let mut vad = self.vad.lock().unwrap();
         if matches!(*vad, VadSlot::Unloaded) {
@@ -1140,6 +1146,7 @@ impl AudioRecordingManager {
         &self,
         binding_id: &str,
         vad_policy: VadPolicy,
+        filter_rumble: bool,
     ) -> Result<RecordingReadiness, anyhow::Error> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, RecordingState::Idle) {
@@ -1167,6 +1174,7 @@ impl AudioRecordingManager {
             let sink = CaptureSink::new(
                 self.lend_vad()?,
                 vad_policy,
+                filter_rumble,
                 Arc::clone(&self.on_levels),
                 Arc::clone(&self.on_audio),
                 ready_tx,

@@ -593,6 +593,10 @@
         "remove": "刪除 {{word}}",
         "duplicate": "「{{word}}」已存在"
       },
+      "micRumbleFilter": {
+        "title": "麥克風低頻噪音濾波",
+        "description": "在語音輸入和即時預覽時降低麥克風的低頻噪音。"
+      },
       "voiceActivityDetection": {
         "title": "語音活動偵測",
         "description": "過濾錄音中的靜音。支援串流的模型會使用較長的 VAD 尾段；停用 VAD 則會錄製原始音訊"

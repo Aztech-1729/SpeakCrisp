@@ -593,6 +593,10 @@
         "remove": "Eltávolítás: {{word}}",
         "duplicate": "„{{word}}” már szerepel a listában"
       },
+      "micRumbleFilter": {
+        "title": "Mikrofonmélyzaj-szűrő",
+        "description": "Csökkenti a mikrofon alacsony frekvenciájú zaját diktálás és élő előnézet közben."
+      },
       "voiceActivityDetection": {
         "title": "Hangaktivitás-észlelés",
         "description": "A csend kiszűrése a felvételekből. A valós idejű modellek hosszabb VAD-lecsengést használnak; ha kikapcsolod a VAD-ot, a nyers hangot rögzíti."

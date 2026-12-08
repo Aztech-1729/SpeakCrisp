@@ -90,7 +90,7 @@ impl<'a> LiveSession<'a> {
         match self.decoder {
             LiveDecoder::Stream(stream, setup) => {
                 Ok(stream
-                    .finish()?
+                    .finish(recorded_samples)?
                     .map(|(text, model_detected_language)| RunOutcome {
                         setup: *setup,
                         text,
@@ -220,7 +220,14 @@ impl<'a> StreamSession<'a> {
         self.stream.feed(pcm);
     }
 
-    fn finish(self) -> Result<Option<Decoded>, EngineError> {
+    fn finish(self, recorded_samples: usize) -> Result<Option<Decoded>, EngineError> {
+        let streamed_samples = lock_perf(&self.perf).streamed_samples;
+        if streamed_samples != recorded_samples as u64 {
+            info!(
+                "Live transcription received {streamed_samples} of {recorded_samples} samples; transcribing the complete recording in batch"
+            );
+            return Ok(None);
+        }
         let result = match self.stream.finalize(self.want_language) {
             // After finalize the committed prefix holds the full text;
             // display() = committed + tentative is the safe read.

@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, TimestampKind, Transcript};
 
 mod chunked;
 mod job;
@@ -739,9 +739,10 @@ impl TranscriptionManager {
     }
 
     /// Load the selected Parakeet model in the background before dictation.
-    pub(crate) fn prepare_selected_model(&self) {
+    /// Returns whether that worker will also enumerate the GPU devices.
+    pub(crate) fn prepare_selected_model(&self) -> bool {
         if !cfg!(target_os = "windows") {
-            return;
+            return false;
         }
         let settings = get_settings(&self.app_handle);
         if settings.onboarding_completed
@@ -756,8 +757,11 @@ impl TranscriptionManager {
         {
             // CPU users benefit from moving the model load off the first
             // dictation. The warm-up decode itself runs only on Vulkan.
-            self.queue_model_load(false, true);
+            return self.queue_model_load(false, true)
+                && settings.transcribe_accelerator != TranscribeAcceleratorSetting::Cpu
+                && !transcribe_gpu_disabled_for_host();
         }
+        false
     }
 
     /// Starts loading the model in the background unless it's loaded or
@@ -1288,8 +1292,18 @@ impl TranscriptionManager {
         active_model: &str,
     ) -> Result<Transcript, EngineError> {
         self.touch_activity();
+        let mut options = run_options.clone();
+        if active_model.starts_with(PARAKEET_V2_QUANTIZED_PREFIX) {
+            // Only the long-chunk recovery pass consumes timings. Avoid
+            // transporting per-token alignment for ordinary dictation.
+            options.timestamps = if pcm.len() >= recovery::MIN_CHUNK_SAMPLES {
+                TimestampKind::Word
+            } else {
+                TimestampKind::None
+            };
+        }
         self.engine
-            .transcribe_since(mark, pcm, run_options.clone())
+            .transcribe_since(mark, pcm, options)
             .inspect_err(|e| {
                 if !matches!(e, EngineError::Cancelled) {
                     self.forget_model_if_engine_dropped(active_model, &e.to_string());

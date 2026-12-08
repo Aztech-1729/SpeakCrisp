@@ -45,6 +45,10 @@ struct Harness {
 }
 
 fn harness(policy: VadPolicy) -> Harness {
+    harness_with_filter(policy, false)
+}
+
+fn harness_with_filter(policy: VadPolicy, filter: bool) -> Harness {
     let vad = ScriptedVad {
         frame_samples: FRAME,
         ..Default::default()
@@ -61,6 +65,7 @@ fn harness(policy: VadPolicy) -> Harness {
     let sink = CaptureSink::new(
         CaptureVad::new(Box::new(vad), 10, 20),
         policy,
+        filter,
         on_levels,
         on_audio,
         ready_tx,
@@ -72,6 +77,17 @@ fn harness(policy: VadPolicy) -> Harness {
         hangover,
         resets,
     }
+}
+
+#[test]
+fn cleaned_capture_and_live_feed_include_the_same_real_samples() {
+    let mut h = harness_with_filter(VadPolicy::Disabled, true);
+    h.sink.process_chunk(chunk(&[1.0, 1.0, 1.0, 1.0], FRAME));
+    h.sink.process_chunk(chunk(&[1.0, 0.0, 0.0, 0.0], 1));
+    let captured = h.sink.finish();
+    assert_eq!(captured.samples.len(), FRAME + 1);
+    assert_eq!(captured.samples, *h.fed.lock().unwrap());
+    assert!(captured.samples.iter().all(|sample| *sample < 1.0));
 }
 
 fn chunk(samples: &[f32], valid_frames: usize) -> AudioChunk<'_> {

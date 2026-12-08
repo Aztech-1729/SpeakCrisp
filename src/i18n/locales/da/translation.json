@@ -593,6 +593,10 @@
         "remove": "Fjern {{word}}",
         "duplicate": "\"{{word}}\" findes allerede"
       },
+      "micRumbleFilter": {
+        "title": "Filter mod mikrofonrumlen",
+        "description": "Dæmper lavfrekvent støj fra mikrofonen under diktering og livevisning."
+      },
       "voiceActivityDetection": {
         "title": "Stemmeaktivitetsdetektion",
         "description": "Filtrer stilhed fra optagelser. Streaming-modeller bruger en længere VAD-hale; deaktivering af VAD optager rå lyd."
