@@ -9,6 +9,10 @@ on:
         description: Existing version tag to release
         required: true
         type: string
+      stage-rebuild:
+        description: Build and sign from this branch without changing the published release
+        type: boolean
+        default: false
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -27,11 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.stage-rebuild && github.sha || format('refs/tags/{0}', env.RELEASE_TAG) }}
       - name: Validate version and create draft
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          STAGE_REBUILD: ${{ inputs.stage-rebuild }}
         shell: bash
         run: |
           version=$(jq -r .version src-tauri/tauri.conf.json)
@@ -39,6 +44,9 @@ jobs:
           test "$RELEASE_TAG" = "$tag"
           test "$(jq -r .version package.json)" = "$version"
           test "$(sed -n '/^version = "/{s/^version = "\(.*\)"/\1/p;q;}' src-tauri/Cargo.toml)" = "$version"
+          if [[ "$STAGE_REBUILD" == true ]]; then
+            exit 0
+          fi
           if draft=$(gh release view "$tag" --json databaseId,isDraft 2>/dev/null); then
             id=$(jq -er 'select(.isDraft) | .databaseId' <<<"$draft")
           else
@@ -62,11 +70,14 @@ jobs:
       asset-prefix: speakcrisp
       sign-updates: true
       release-id: ${{ needs.prepare.outputs.release-id }}
-      ref: refs/tags/${{ needs.prepare.outputs.release-tag }}
+      ref: ${{ inputs.stage-rebuild && github.sha || format('refs/tags/{0}', needs.prepare.outputs.release-tag) }}
+      upload-artifacts: ${{ inputs.stage-rebuild || false }}
+      no-cache: true
     secrets: inherit
 
   publish:
     needs: windows
+    if: ${{ !inputs.stage-rebuild }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
