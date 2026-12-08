@@ -395,12 +395,13 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         });
     }
 
-    // Apply the autostart preference (SMAppService login item on macOS 13+,
-    // tauri-plugin-autostart elsewhere)
-    autostart::apply_autostart(
+    // A registration error must not block the rest of app startup.
+    if let Err(error) = autostart::apply_autostart(
         app_handle,
         settings::get_settings(app_handle).autostart_enabled,
-    );
+    ) {
+        log::warn!("Could not apply launch-on-startup preference: {error}");
+    }
 
     // Create the recording overlay window (hidden by default)
     utils::create_recording_overlay(app_handle);

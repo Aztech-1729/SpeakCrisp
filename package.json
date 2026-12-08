@@ -3,7 +3,7 @@
   "description": "Private, local speech-to-text for the desktop",
   "private": true,
   "repository": "https://github.com/Aztech-1729/SpeakCrisp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "vite",

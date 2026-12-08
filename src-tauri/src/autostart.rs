@@ -1,58 +1,114 @@
 //! Launch-at-login (autostart) handling.
 //!
-//! All platforms apply the setting through tauri-plugin-autostart, except
-//! macOS 13+ where the app registers itself as a login item via
-//! `SMAppService`. The plugin's launch agent plist carries no app
+//! Windows uses a quoted command in the current user's Run key. macOS 13+
+//! registers a login item via `SMAppService`. The plugin's launch agent plist carries no app
 //! association, so the System Settings Login Items pane attributes it to the
 //! code-signing certificate's developer name instead of the app (#337).
 //! `SMAppService` login items are attributed to the app bundle itself and
 //! appear under "Open at Login" with the app's name and icon.
 
 use tauri::AppHandle;
+#[cfg(not(target_os = "windows"))]
 use tauri_plugin_autostart::ManagerExt;
 
 /// Apply the user's autostart preference using the best mechanism for the
 /// current platform.
 ///
-/// Errors are logged rather than returned: the preference is re-applied on
-/// every launch, so a transient failure self-heals and must not block
-/// startup. This mirrors the pre-existing behavior of ignoring
-/// enable()/disable() results.
-pub fn apply_autostart(app: &AppHandle, enabled: bool) {
+pub fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if macos::login_item_api_available() {
         macos::remove_plugin_launch_agent(app);
-        macos::set_login_item(enabled);
-        return;
+        return macos::set_login_item(enabled);
     }
 
-    let manager = app.autolaunch();
     #[cfg(target_os = "windows")]
-    if !enabled && windows_entry_is_missing(app.package_info().name.as_str()) {
-        return;
+    {
+        windows::set_login_item(&app.package_info().name, enabled).map_err(|e| e.to_string())
     }
-    let result = if enabled {
-        manager.enable()
-    } else {
-        manager.disable()
-    };
-    if let Err(e) = result {
-        log::warn!(
-            "Failed to apply autostart setting (enabled={}): {}",
-            enabled,
-            e
-        );
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let manager = app.autolaunch();
+        if enabled {
+            manager.enable()
+        } else if manager.is_enabled().map_err(|e| e.to_string())? {
+            manager.disable()
+        } else {
+            Ok(())
+        }
+        .map_err(|e| e.to_string())
     }
 }
 
 #[cfg(target_os = "windows")]
-fn windows_entry_is_missing(app_name: &str) -> bool {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+mod windows {
+    use std::ffi::OsString;
+    use std::io::{self, ErrorKind};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+        RegKey,
+    };
 
-    let entry = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
-        .and_then(|key| key.get_raw_value(app_name));
-    matches!(entry, Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    pub(super) fn set_login_item(name: &str, enabled: bool) -> io::Result<()> {
+        let current_user = RegKey::predef(HKEY_CURRENT_USER);
+        if enabled {
+            let command = launch_command(&std::env::current_exe()?)?;
+            let (key, _) = current_user.create_subkey(RUN_KEY)?;
+            key.set_value(name, &command)
+        } else {
+            match current_user
+                .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+                .and_then(|key| key.delete_value(name))
+            {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        }
+    }
+
+    fn launch_command(exe: &Path) -> io::Result<OsString> {
+        // The Run value is a command line, so quote paths with spaces. Keep
+        // the original Windows path instead of converting it to UTF-8.
+        let mut command = OsString::from("\"");
+        command.push(exe);
+        command.push("\"");
+        if command.encode_wide().count() > 260 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "The SpeakCrisp path is too long for Windows startup registration",
+            ));
+        }
+        Ok(command)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn startup_command_quotes_the_whole_unicode_path() {
+            let path = Path::new(r"C:\Users\Renée Jones\AppData\Local\SpeakCrisp\speakcrisp.exe");
+            assert_eq!(
+                launch_command(path).unwrap(),
+                OsString::from(
+                    "\"C:\\Users\\Renée Jones\\AppData\\Local\\SpeakCrisp\\speakcrisp.exe\""
+                )
+            );
+        }
+
+        #[test]
+        fn startup_command_rejects_a_path_over_the_run_key_limit() {
+            let path = format!(r"C:\{}\speakcrisp.exe", "long-name\\".repeat(25));
+            assert_eq!(
+                launch_command(Path::new(&path)).unwrap_err().kind(),
+                ErrorKind::InvalidInput
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -74,31 +130,25 @@ mod macos {
     /// Register or unregister the app as a login item, skipping the call when
     /// the service is already in the requested state (unregistering a
     /// never-registered service returns an error on every launch otherwise).
-    pub fn set_login_item(enabled: bool) {
+    pub fn set_login_item(enabled: bool) -> Result<(), String> {
         let service = unsafe { SMAppService::mainAppService() };
         let status = unsafe { service.status() };
 
         if enabled {
             if status == SMAppServiceStatus::Enabled {
-                return;
+                return Ok(());
             }
-            match unsafe { service.registerAndReturnError() } {
-                Ok(()) => log::info!("Registered login item via SMAppService"),
-                // Fails in dev (no signed app bundle) and when the user has
-                // switched the item off in System Settings, which apps are
-                // not allowed to override.
-                Err(e) => log::warn!("Failed to register login item: {}", e),
-            }
+            unsafe { service.registerAndReturnError() }.map_err(|e| e.to_string())?;
+            log::info!("Registered login item via SMAppService");
         } else {
             if status == SMAppServiceStatus::NotRegistered || status == SMAppServiceStatus::NotFound
             {
-                return;
+                return Ok(());
             }
-            match unsafe { service.unregisterAndReturnError() } {
-                Ok(()) => log::info!("Unregistered login item via SMAppService"),
-                Err(e) => log::warn!("Failed to unregister login item: {}", e),
-            }
+            unsafe { service.unregisterAndReturnError() }.map_err(|e| e.to_string())?;
+            log::info!("Unregistered login item via SMAppService");
         }
+        Ok(())
     }
 
     /// Remove the launch agent plist that tauri-plugin-autostart (via the

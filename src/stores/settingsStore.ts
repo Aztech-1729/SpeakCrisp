@@ -96,8 +96,12 @@ const settingUpdaters: {
     commands.changeAudioFeedbackVolumeSetting(value as number),
   sound_theme: (value) => commands.changeSoundThemeSetting(value as string),
   start_hidden: (value) => commands.changeStartHiddenSetting(value as boolean),
-  autostart_enabled: (value) =>
-    commands.changeAutostartSetting(value as boolean),
+  autostart_enabled: async (value) => {
+    const result = await commands.changeAutostartSetting(value as boolean);
+    if (result.status === "error") {
+      throw new Error(result.error);
+    }
+  },
   spoken_languages: (value) =>
     commands.changeSpokenLanguagesSetting(value as string[]),
   update_checks_enabled: (value) =>
