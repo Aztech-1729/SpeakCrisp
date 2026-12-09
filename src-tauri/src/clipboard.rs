@@ -930,12 +930,10 @@ fn paste_as_configured(
     let paste_delay_ms = settings.paste_delay_ms;
     let paste_delay_after_ms = settings.paste_delay_after_ms;
 
-    // Append trailing space if setting is enabled
-    let text = if settings.append_trailing_space {
-        format!("{} ", text)
-    } else {
-        text
-    };
+    let mut text = text;
+    if settings.append_trailing_space && text.chars().last().is_some_and(|c| !c.is_whitespace()) {
+        text.push(' ');
+    }
 
     info!(
         "Using paste method: {:?}, delay before: {}ms, delay after: {}ms",

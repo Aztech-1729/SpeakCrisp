@@ -692,8 +692,17 @@ pub fn apply_window_theme(app: &AppHandle, theme: Theme) {
 #[specta::specta]
 pub fn change_translate_to_english_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
+    let has_mixed = settings
+        .bilingual_models
+        .as_ref()
+        .and_then(|pair| pair.mixed.as_ref())
+        .is_some();
     settings.translate_to_english = enabled;
     settings::write_settings(&app, settings);
+    if has_mixed {
+        app.state::<std::sync::Arc<crate::managers::transcription::TranscriptionManager>>()
+            .reload_model_on_next_use();
+    }
     Ok(())
 }
 
@@ -701,8 +710,17 @@ pub fn change_translate_to_english_setting(app: AppHandle, enabled: bool) -> Res
 #[specta::specta]
 pub fn change_selected_language_setting(app: AppHandle, language: String) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
+    let has_mixed = settings
+        .bilingual_models
+        .as_ref()
+        .and_then(|pair| pair.mixed.as_ref())
+        .is_some();
     settings.selected_language = language.clone();
     settings::write_settings(&app, settings);
+    if has_mixed {
+        app.state::<std::sync::Arc<crate::managers::transcription::TranscriptionManager>>()
+            .reload_model_on_next_use();
+    }
     tray::update_tray_menu(&app);
 
     // The tray can change it too; keep the settings window in sync.

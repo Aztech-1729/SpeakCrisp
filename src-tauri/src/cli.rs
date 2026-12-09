@@ -31,12 +31,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Transcribe this WAV (16 kHz mono) headlessly and exit. Runs the same
+    /// Transcribe a WAV (16 kHz mono) headlessly and exit. Repeat the flag to
+    /// process several files with the same loaded model. Runs the same
     /// batch transcription path as the app — no mic, no silence removal, no
     /// download (the model must already be installed). Long audio is still
     /// chunked at pauses, as in the app.
     #[arg(short = 'f', long, value_name = "WAV")]
-    pub transcribe_file: Option<PathBuf>,
+    pub transcribe_file: Vec<PathBuf>,
 
     /// Model id to load for --transcribe-file (default: the selected model).
     #[arg(long)]
@@ -65,7 +66,35 @@ pub struct CliArgs {
     #[arg(long, requires = "transcribe_file")]
     pub prewarm: bool,
 
-    /// Emit --transcribe-file results as JSON.
+    /// Replay --transcribe-file at microphone speed through native live
+    /// transcription. JSON includes the preview before stop and finalization timing.
+    #[arg(long, requires = "transcribe_file", conflicts_with = "repeat")]
+    pub replay_live: bool,
+
+    /// Emit one JSON record per --transcribe-file result.
     #[arg(long)]
     pub json: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_file_flags_preserve_input_order() {
+        let args = CliArgs::try_parse_from([
+            "speakcrisp",
+            "-f",
+            "first.wav",
+            "--transcribe-file",
+            "second.wav",
+            "--json",
+        ])
+        .expect("both WAVs should parse");
+        assert_eq!(
+            args.transcribe_file,
+            [PathBuf::from("first.wav"), PathBuf::from("second.wav")]
+        );
+        assert!(args.json);
+    }
 }

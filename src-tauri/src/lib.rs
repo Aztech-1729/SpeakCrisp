@@ -23,6 +23,8 @@ mod paste_tx;
 pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;
+mod recognition_provider;
+mod roman_hindi;
 mod secure_input;
 mod settings;
 mod shortcut;
@@ -460,6 +462,57 @@ where
 /// path. Drives the same `TranscriptionManager::transcribe` the app uses; no
 /// mic, no VAD, no download. Returns a process exit code (0 ok, 1 runtime
 /// failure, 2 bad input/usage).
+/// Replay the app's live audio route, capturing only previews shown before stop.
+fn replay_live(
+    app: &AppHandle,
+    tm: &TranscriptionManager,
+    samples: Vec<f32>,
+) -> anyhow::Result<serde_json::Value> {
+    use crate::managers::transcription::StreamTextEvent;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use tauri_specta::Event;
+
+    let started = Instant::now();
+    let preview = Arc::new(Mutex::new((None, String::new())));
+    let observed = Arc::clone(&preview);
+    let listener = StreamTextEvent::listen(app, move |event| {
+        let text = event.payload.committed + &event.payload.tentative;
+        if let Ok(mut preview) = observed.lock() {
+            if !text.trim().is_empty() {
+                preview.0.get_or_insert(started.elapsed().as_millis());
+            }
+            preview.1 = text;
+        }
+    });
+    tm.start_stream();
+    let route = tm.stream_router();
+    let mut delivered = 0;
+    for frame in samples.chunks(320) {
+        delivered += frame.len();
+        let deadline = Duration::from_secs_f64(delivered as f64 / 16_000.0);
+        std::thread::sleep(deadline.saturating_sub(started.elapsed()));
+        route.feed(frame);
+    }
+    let stopping = Instant::now();
+    app.unlisten(listener);
+    let (first_preview_ms, last_preview) = preview
+        .lock()
+        .map_err(|_| anyhow::anyhow!("live replay preview lock failed"))?
+        .clone();
+    let text = tm.finish_live_replay(samples)?;
+    let after_stop_ms = text.as_ref().map(|_| stopping.elapsed().as_millis());
+    Ok(serde_json::json!({
+        "first_preview_ms": first_preview_ms,
+        "last_preview": last_preview,
+        "after_stop_ms": after_stop_ms,
+        "finalized": text.is_some(),
+        "text": roman_hindi::format_output(
+            text.as_deref().unwrap_or_default(), get_settings(app).romanize_hindi
+        ),
+    }))
+}
+
 fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
     use std::time::Instant;
 
@@ -482,7 +535,7 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
                 println!("  {}", d);
             }
         }
-        if args.transcribe_file.is_none() {
+        if args.transcribe_file.is_empty() {
             return 0;
         }
     }
@@ -523,47 +576,25 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
                 );
             }
         }
-        if args.transcribe_file.is_none() {
+        if args.transcribe_file.is_empty() {
             return 0;
         }
     }
 
-    let Some(wav) = args.transcribe_file.clone() else {
+    let Some(wav) = args.transcribe_file.first() else {
         return 0;
     };
-
-    // read_wav_samples reads 16-bit int samples and does no validation; the app
-    // only ever saves 16 kHz mono 16-bit PCM, so reject anything else rather than
-    // transcribe garbage / mis-time / mis-decode.
-    match hound::WavReader::open(&wav) {
-        Ok(reader) => {
-            let spec = reader.spec();
-            if spec.sample_rate != 16_000
-                || spec.channels != 1
-                || spec.bits_per_sample != 16
-                || spec.sample_format != hound::SampleFormat::Int
-            {
-                eprintln!(
-                    "error: expected 16 kHz mono 16-bit PCM WAV, got {} Hz / {} ch / {}-bit {:?}",
-                    spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
-                );
-                return 2;
-            }
-        }
-        Err(e) => {
-            eprintln!("error: cannot open {}: {}", wav.display(), e);
-            return 2;
-        }
+    if args.replay_live && args.transcribe_file.len() != 1 {
+        eprintln!("error: --replay-live expects exactly one WAV");
+        return 2;
     }
-
-    let samples = match crate::audio_toolkit::read_wav_samples(&wav) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: failed to read {}: {}", wav.display(), e);
+    let samples = match read_headless_wav(wav) {
+        Ok(samples) => samples,
+        Err(error) => {
+            eprintln!("error: {error}");
             return 2;
         }
     };
-    let audio_secs = samples.len() as f64 / 16_000.0;
 
     let tm = app.state::<Arc<TranscriptionManager>>();
 
@@ -605,43 +636,97 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
     };
     let bound_backend = tm.current_backend();
 
-    let runs = args.repeat.unwrap_or(1).max(1);
-    let mut times_ms: Vec<u64> = Vec::new();
-    let mut text = String::new();
-    for i in 0..runs {
-        // If the model's unload-timeout is "Immediately", transcribe() unloads
-        // the engine after each run; reload (untimed) so repeats keep working
-        // and the inference timing below stays clean.
-        if !tm.is_model_loaded() {
-            if let Err(e) = tm.load_model_with_device(&model_id, device_index) {
-                eprintln!("error: reload before run {} failed: {}", i + 1, e);
-                return 1;
-            }
+    if args.replay_live {
+        let audio_secs = samples.len() as f64 / 16_000.0;
+        let manager = app.state::<Arc<ModelManager>>();
+        if !manager
+            .get_model_info(&model_id)
+            .is_some_and(|m| m.supports_streaming)
+        {
+            eprintln!(
+                "error: '{}' does not support native live transcription",
+                model_id
+            );
+            return 2;
         }
-        let t = Instant::now();
-        match tm.transcribe(samples.clone()) {
-            Ok(out) => text = out,
-            Err(e) => {
-                eprintln!("error: transcribe failed: {}", e);
-                return 1;
+        return match replay_live(app, &tm, samples) {
+            Ok(result) => {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "model": model_id,
+                        "bound_backend": bound_backend,
+                        "audio_secs": audio_secs,
+                        "load_ms": load_ms,
+                        "warmup_ms": warmup_ms,
+                        "live": result,
+                    })
+                );
+                0
             }
-        }
-        times_ms.push(t.elapsed().as_millis() as u64);
+            Err(error) => {
+                eprintln!("error: live replay failed: {error}");
+                1
+            }
+        };
     }
-    let best_ms = times_ms.iter().copied().min().unwrap_or(0);
-    let rtf = if best_ms > 0 {
-        audio_secs / (best_ms as f64 / 1000.0)
-    } else {
-        0.0
-    };
 
-    if args.json {
-        println!(
-            "{}",
-            serde_json::json!({
+    let runs = args.repeat.unwrap_or(1).max(1);
+    let romanize = get_settings(app).romanize_hindi;
+    let mut exit_code = 0;
+    let mut first_samples = Some(samples);
+    for wav in &args.transcribe_file {
+        let samples = match first_samples
+            .take()
+            .map(Ok)
+            .unwrap_or_else(|| read_headless_wav(wav))
+        {
+            Ok(samples) => samples,
+            Err(error) => {
+                eprintln!("error: {error}");
+                exit_code = 2;
+                continue;
+            }
+        };
+        let audio_secs = samples.len() as f64 / 16_000.0;
+        let mut times_ms = Vec::new();
+        let mut transcript = String::new();
+        let decode = (|| -> anyhow::Result<()> {
+            for i in 0..runs {
+                // An immediate unload can happen after any decode. Reload
+                // before timing so repeats and a list of WAVs still work.
+                if !tm.is_model_loaded() {
+                    tm.load_model_with_device(&model_id, device_index)
+                        .map_err(|e| anyhow::anyhow!("reload before run {} failed: {e}", i + 1))?;
+                }
+                let started = Instant::now();
+                transcript = tm.transcribe(samples.clone())?;
+                times_ms.push(started.elapsed().as_millis() as u64);
+            }
+            Ok(())
+        })();
+        if let Err(error) = &decode {
+            eprintln!("error: transcribe failed for {}: {error}", wav.display());
+            exit_code = exit_code.max(1);
+            transcript.clear();
+        }
+        let best_ms = times_ms.iter().copied().min().unwrap_or(0);
+        let text = roman_hindi::format_output(&transcript, romanize);
+        let rtf = if best_ms > 0 {
+            audio_secs / (best_ms as f64 / 1000.0)
+        } else {
+            0.0
+        };
+        let backend = tm
+            .last_backend()
+            .or_else(|| tm.current_backend())
+            .or_else(|| bound_backend.clone());
+        if args.json {
+            let mut result = serde_json::json!({
+                "file": wav.to_string_lossy(),
                 "model": model_id,
                 "requested_device": requested_device,
-                "bound_backend": bound_backend,
+                "bound_backend": backend,
                 "audio_secs": audio_secs,
                 "load_ms": load_ms,
                 "warmup_ms": warmup_ms,
@@ -649,25 +734,48 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
                 "best_ms": best_ms,
                 "rtf": rtf,
                 "text": text,
-            })
-        );
-    } else {
-        println!(
-            "model={} device={} backend={} audio={:.2}s load={}ms best={}ms rtf={:.2}x",
-            model_id,
-            requested_device,
-            bound_backend.as_deref().unwrap_or("?"),
-            audio_secs,
-            load_ms,
-            best_ms,
-            rtf,
-        );
-        if let Some(warmup_ms) = warmup_ms {
-            println!("warmup_ms={warmup_ms}");
+            });
+            if let Err(error) = decode {
+                result["transcribe_error"] = error.to_string().into();
+            }
+            println!("{result}");
+        } else if decode.is_ok() {
+            if args.transcribe_file.len() > 1 {
+                println!("file: {}", wav.display());
+            }
+            println!(
+                "model={model_id} device={requested_device} backend={} audio={audio_secs:.2}s load={load_ms}ms best={best_ms}ms rtf={rtf:.2}x",
+                backend.as_deref().unwrap_or("?"),
+            );
+            if let Some(warmup_ms) = warmup_ms {
+                println!("warmup_ms={warmup_ms}");
+            }
+            println!("text: {text}");
         }
-        println!("text: {}", text);
     }
-    0
+    exit_code
+}
+
+fn read_headless_wav(wav: &std::path::Path) -> anyhow::Result<Vec<f32>> {
+    // Only PCM at the same format as a saved recording can be timed and decoded.
+    let reader = hound::WavReader::open(wav)
+        .map_err(|e| anyhow::anyhow!("cannot open {}: {e}", wav.display()))?;
+    let spec = reader.spec();
+    anyhow::ensure!(
+        spec.sample_rate == 16_000
+            && spec.channels == 1
+            && spec.bits_per_sample == 16
+            && spec.sample_format == hound::SampleFormat::Int,
+        "{}: expected 16 kHz mono 16-bit PCM WAV, got {} Hz / {} ch / {}-bit {:?}",
+        wav.display(),
+        spec.sample_rate,
+        spec.channels,
+        spec.bits_per_sample,
+        spec.sample_format,
+    );
+    drop(reader);
+    crate::audio_toolkit::read_wav_samples(wav)
+        .map_err(|e| anyhow::anyhow!("failed to read {}: {e}", wav.display()))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -795,6 +903,9 @@ pub fn run(cli_args: CliArgs) {
             commands::models::delete_retired_model,
             commands::models::cancel_download,
             commands::models::set_active_model,
+            commands::models::set_bilingual_models,
+            commands::models::set_automatic_translation,
+            commands::models::set_romanize_hindi,
             commands::models::get_current_model,
             commands::models::get_transcription_model_status,
             commands::models::is_model_loading,
@@ -821,6 +932,8 @@ pub fn run(cli_args: CliArgs) {
             commands::transcription::get_model_load_status,
             commands::transcription::get_language_status,
             commands::transcription::unload_model_manually,
+            recognition_provider::get_recognition_provider,
+            recognition_provider::set_recognition_provider,
             commands::history::get_history_entries,
             commands::history::toggle_history_entry_saved,
             commands::history::get_audio_file_path,
@@ -858,7 +971,7 @@ pub fn run(cli_args: CliArgs) {
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
     let headless_mode =
-        cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
+        !cli_args.transcribe_file.is_empty() || cli_args.list_devices || cli_args.list_models;
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -965,6 +1078,7 @@ pub fn run(cli_args: CliArgs) {
         ))
         .manage(cli_args.clone())
         .manage(notices::NoticeStore::default())
+        .manage(recognition_provider::RecordingProvider::default())
         .setup(move |app| {
             #[cfg(target_os = "windows")]
             log::info!(

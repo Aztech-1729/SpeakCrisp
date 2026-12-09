@@ -68,6 +68,10 @@ pub fn status_for(
 /// The detector rejects less speech than this (`InputTooShort`).
 const MIN_SPEECH_SAMPLES: usize = 16_000 / 2;
 
+/// The classifier normalises scores over the allowed languages. Reject a
+/// pick when those languages together had little support before filtering.
+const MIN_ALLOWED_MASS: f32 = 0.10;
+
 /// A pick less than this many times as likely as the runner-up is logged as
 /// uncertain (with two languages: p < 0.6). It is used either way.
 const UNSURE_RATIO: f32 = 1.5;
@@ -204,6 +208,13 @@ impl Plan {
                 return fallback_decision;
             }
         };
+        if !identified.allowed_mass.is_finite() || identified.allowed_mass < MIN_ALLOWED_MASS {
+            info!(
+                "Language detection: inconclusive ({seconds:.2} s of speech, allowed mass {:.1}%); {transcribing_as}",
+                identified.allowed_mass * 100.0
+            );
+            return fallback_decision;
+        }
 
         let top = identified.candidates.first();
         let language = top
@@ -279,6 +290,31 @@ mod tests {
         });
         assert_eq!(decision.language.as_deref(), Some("he"));
         assert_eq!(decision.source, LanguageSource::Detected);
+    }
+
+    #[test]
+    fn rejects_a_high_relative_score_when_preferred_languages_lack_support() {
+        let plan = |fallback| Plan::Detect {
+            languages: codes(&["en", "hi"]),
+            allowed: codes(&["en", "hi"]),
+            fallback,
+        };
+        let classify = |mass| Identified {
+            candidates: vec![("hi".into(), 0.994), ("en".into(), 0.006)],
+            allowed_mass: mass,
+            elapsed: Duration::ZERO,
+        };
+        let decide =
+            |mass, fallback| plan(fallback).decide(Some(&SPEECH), |_, _| Ok(classify(mass)));
+        let weak = decide(0.053, DetectFallback::FirstLanguage);
+        assert_eq!(weak.language.as_deref(), Some("en"));
+        assert_eq!(weak.source, LanguageSource::Fallback);
+        let supported = decide(0.191, DetectFallback::FirstLanguage);
+        assert_eq!(supported.language.as_deref(), Some("hi"));
+        assert_eq!(supported.source, LanguageSource::Detected);
+        let native = decide(0.053, DetectFallback::Native);
+        assert_eq!(native.language, None);
+        assert_eq!(native.source, LanguageSource::Fallback);
     }
 
     #[test]

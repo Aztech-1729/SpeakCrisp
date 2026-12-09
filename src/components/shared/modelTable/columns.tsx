@@ -7,6 +7,8 @@ import { SpeedBars, speedLevel } from "@/components/shared/SpeedBars";
 import { languageName } from "@/lib/constants/languages";
 import { formatModelSize } from "@/lib/utils/format";
 import type { Grading } from "@/lib/models/grading";
+import { gradeForError } from "@/lib/models/catalog";
+import { errorPercent, localBatchResult } from "@/lib/models/benchmarks";
 
 /**
  * One grade column per language up to 3, dense chips for 4–5, and past 5 a
@@ -192,11 +194,13 @@ export const SpeedTip: React.FC<{
 export const Values: React.FC<{
   grading: Grading;
   model: CatalogModel | undefined;
+  benchmarkId?: string;
   streaming: boolean;
   sizeMb: number;
   vt?: VtName;
-}> = ({ grading, model, streaming, sizeMb, vt }) => {
+}> = ({ grading, model, benchmarkId, streaming, sizeMb, vt }) => {
   const { langs } = grading;
+  const { t, i18n } = useTranslation();
   return (
     <span
       {...vt?.("g")}
@@ -205,6 +209,35 @@ export const Values: React.FC<{
     >
       {gradeMode(langs) === "each" ? (
         langs.map((l) => {
+          const measured = benchmarkId
+            ? localBatchResult(benchmarkId, l)
+            : undefined;
+          if (measured) {
+            const error = errorPercent(measured.words, measured.errors);
+            const grade = gradeForError(error);
+            const wer = new Intl.NumberFormat(i18n.language, {
+              style: "percent",
+              maximumFractionDigits: 2,
+            }).format(error / 100);
+            return (
+              <Tooltip
+                key={l}
+                title={t("benchmarks.title")}
+                text={t("benchmarks.gradeDetail", {
+                  wer,
+                  clips: measured.clips,
+                })}
+              >
+                <span className="inline-grid rounded ring-1 ring-logo-primary">
+                  <GradeChip
+                    letter={grade.letter}
+                    label={grade.label}
+                    dense={isDense(langs)}
+                  />
+                </span>
+              </Tooltip>
+            );
+          }
           const g = grading.grade(model, l);
           return (
             <GradeTip key={l} grading={grading} model={model} langs={[l]}>

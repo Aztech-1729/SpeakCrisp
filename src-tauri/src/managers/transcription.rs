@@ -12,12 +12,13 @@ use crate::language_detection::speech::speech_head;
 use crate::language_detection::{
     IdentifyError, LanguageDecision, LanguageDetector, LanguageSource, Plan,
 };
-use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
+use crate::managers::audio::{create_detector, create_smoothed_detector, AudioRecordingManager};
 use crate::managers::model::ModelManager;
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
-    get_settings, AppSettings, ChineseScript, ModelUnloadTimeout, TranscribeAcceleratorSetting,
+    get_settings, AppSettings, AutomaticTranslation, ChineseScript, ModelUnloadTimeout,
+    TranscribeAcceleratorSetting,
 };
 use anyhow::Result;
 use chunked::{ChunkSetup, ChunkedDecode};
@@ -35,6 +36,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
 use transcribe_cpp::{Backend, RunOptions, Task, TimestampKind, Transcript};
 
+mod bilingual;
 mod chunked;
 mod job;
 mod live;
@@ -46,6 +48,11 @@ pub use job::ChunkControl;
 const STREAM_PERF_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const PARAKEET_V2_QUANTIZED_PREFIX: &str =
     "handy-computer/parakeet-tdt-0.6b-v2-gguf/parakeet-tdt-0.6b-v2-Q";
+const MIXED_MIN_SECONDS: usize = 5;
+const MIXED_MAX_SECONDS: usize = 30;
+/// GPUs below this VRAM budget cannot hold both the primary bilingual model
+/// and a mixed-language model simultaneously without spilling to system RAM.
+const MIXED_DUAL_GPU_MIN_VRAM_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 
 pub(crate) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -249,6 +256,13 @@ pub struct TranscriptionManager {
     /// The transcribe-cpp engine: owns the worker process, its model, and
     /// recovery from crashes and hangs.
     engine: EngineSupervisor,
+    /// A separate CPU worker keeps the English model available alongside the Hindi model.
+    english_engine: EngineSupervisor,
+    english_model_path: Arc<Mutex<Option<std::path::PathBuf>>>,
+    mixed_engine: EngineSupervisor,
+    mixed_model: Arc<Mutex<Option<LoadSpec>>>,
+    preferred_device_index: Arc<Mutex<Option<usize>>>,
+    last_backend: Arc<Mutex<Option<String>>>,
     model_manager: Arc<ModelManager>,
     app_handle: AppHandle,
     current_model_id: Arc<Mutex<Option<String>>>,
@@ -287,6 +301,12 @@ impl TranscriptionManager {
     pub fn new(app_handle: &AppHandle, model_manager: Arc<ModelManager>) -> Result<Self> {
         let manager = Self {
             engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            english_engine: EngineSupervisor::new(false),
+            english_model_path: Arc::new(Mutex::new(None)),
+            mixed_engine: EngineSupervisor::new(!transcribe_gpu_disabled_for_host()),
+            mixed_model: Arc::new(Mutex::new(None)),
+            preferred_device_index: Arc::new(Mutex::new(None)),
+            last_backend: Arc::new(Mutex::new(None)),
             model_manager,
             app_handle: app_handle.clone(),
             current_model_id: Arc::new(Mutex::new(None)),
@@ -396,6 +416,7 @@ impl TranscriptionManager {
     /// so the next load may use (and list) the GPU.
     pub fn retry_transcribe_gpu(&self, reason: &str) {
         self.engine.retry_gpu(reason);
+        self.mixed_engine.retry_gpu(reason);
     }
 
     /// The engine gives up on a model by itself when its worker can't be
@@ -470,6 +491,7 @@ impl TranscriptionManager {
     /// it. Only the worker's exit is left to wait for.
     fn begin_unload(&self) -> Unloading {
         let unloading = self.engine.unload();
+        self.unload_bilingual_companions();
         self.language_detector.unload();
         {
             let mut current_model = self.current_model_id.lock().unwrap();
@@ -487,6 +509,24 @@ impl TranscriptionManager {
             },
         );
         unloading
+    }
+
+    pub(crate) fn unload_bilingual_companions(&self) {
+        let mut path = self
+            .english_model_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        drop(self.english_engine.unload());
+        *path = None;
+        drop(path);
+        drop(self.unload_mixed_companion());
+    }
+
+    pub(crate) fn unload_mixed_companion(&self) -> Unloading {
+        let mut mixed = self.mixed_model.lock().unwrap_or_else(|e| e.into_inner());
+        *mixed = None;
+        *self.last_backend.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.mixed_engine.unload()
     }
 
     fn now_ms() -> u64 {
@@ -604,6 +644,7 @@ impl TranscriptionManager {
             let mut current_model = self.current_model_id.lock().unwrap();
             *current_model = None;
         }
+        *self.last_backend.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
         // The backend is chosen at load time. With an explicit
         // `device_index` (the --device-index flag) hard-select that
@@ -612,21 +653,26 @@ impl TranscriptionManager {
         // reload takes effect here). The worker resolves the selector
         // to a device handle, and rejects an index that isn't a
         // loadable device (a host without GPU access lists none).
-        let (backend, device) = match device_index {
+        *self
+            .preferred_device_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = device_index;
+        let settings = get_settings(&self.app_handle);
+        let (mut backend, mut device) = match device_index {
             Some(index) => (Backend::Auto, DeviceSelector::Index(index)),
-            None => {
-                let settings = get_settings(&self.app_handle);
-                let accelerator = settings.transcribe_accelerator;
-                match resolve_gpu_device(accelerator, settings.transcribe_gpu_device.as_deref()) {
-                    // Backend::Auto accepts an exact GPU device.
-                    Some(key) => (Backend::Auto, DeviceSelector::Key(key)),
-                    // Without a valid exact device, backend selection
-                    // handles the retired generic GPU state and host
-                    // CPU guard.
-                    None => (select_transcribe_backend(accelerator), DeviceSelector::Auto),
-                }
-            }
+            None => preferred_device(&settings),
         };
+        if let Some(vram_bytes) =
+            self.keep_primary_on_cpu_for_mixed(&settings, model_id, backend, &device)
+        {
+            info!(
+                "Keeping primary bilingual model '{}' on CPU so the mixed-language model keeps GPU VRAM ({} MB)",
+                model_id,
+                vram_bytes / (1024 * 1024)
+            );
+            backend = Backend::Cpu;
+            device = DeviceSelector::Auto;
+        }
         let requested_device = format!("{:?}", device);
         let info = self
             .engine
@@ -855,6 +901,32 @@ impl TranscriptionManager {
         self.engine.loaded().map(|info| info.backend)
     }
 
+    pub fn last_backend(&self) -> Option<String> {
+        self.last_backend
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_last_backend(&self, backend: &str) {
+        *self.last_backend.lock().unwrap_or_else(|e| e.into_inner()) = Some(backend.to_string());
+    }
+
+    fn keep_primary_on_cpu_for_mixed(
+        &self,
+        settings: &AppSettings,
+        model_id: &str,
+        backend: Backend,
+        device: &DeviceSelector,
+    ) -> Option<u64> {
+        if backend == Backend::Cpu || !mixed_companion_configured(settings, model_id) {
+            return None;
+        }
+        let devices = self.engine.devices()?;
+        let vram = target_gpu_vram_bytes(&devices, device)?;
+        (vram < MIXED_DUAL_GPU_MIN_VRAM_BYTES).then_some(vram)
+    }
+
     /// Whether a file job is queued or running, which holds the model.
     pub fn job_active(&self) -> bool {
         self.job_active.load(Ordering::Acquire)
@@ -896,6 +968,10 @@ impl TranscriptionManager {
     /// falls back to batch transcription. Frames sent before the decode begins
     /// queue on the channel and are not lost.
     pub fn start_stream(&self) {
+        let settings = get_settings(&self.app_handle);
+        if english_companion(&settings, &settings.selected_model).is_some() {
+            return;
+        }
         if self.router.is_open() || self.active_stream_worker.load(Ordering::Acquire) != 0 {
             warn!("start_stream called while a stream worker is already active");
             return;
@@ -1041,6 +1117,8 @@ impl TranscriptionManager {
     /// worker for it.
     pub fn cancel_transcription(&self) {
         self.engine.cancel();
+        self.english_engine.cancel();
+        self.mixed_engine.cancel();
     }
 
     /// Emit a working-phase event to the streaming overlay (spinner + label).
@@ -1064,6 +1142,16 @@ impl TranscriptionManager {
         let started = Instant::now();
         let live = self.finalize_live(samples.len())?;
         self.complete(started, samples, live)
+    }
+
+    /// Benchmark a native stream without counting a batch fallback as a live result.
+    pub(crate) fn finish_live_replay(&self, samples: Vec<f32>) -> Result<Option<String>> {
+        let started = Instant::now();
+        let Some(live) = self.finalize_live(samples.len())? else {
+            return Ok(None);
+        };
+        let text = self.complete(started, samples, Some(live))?.text;
+        Ok((!text.is_empty()).then_some(text))
     }
 
     /// The final text of one transcription, from its live result or else a
@@ -1141,15 +1229,310 @@ impl TranscriptionManager {
         // A cancel from here on (during the model-load wait or chunk planning
         // included) stops every run of this transcription.
         let mark = self.engine.cancel_mark();
+        let english_mark = self.english_engine.cancel_mark();
+        let mixed_mark = self.mixed_engine.cancel_mark();
         self.touch_activity();
-        let batch = self.batch_context(&audio)?;
+        let (info, settings, active_model) = self.wait_loaded_batch()?;
+        if let Some(model) = mixed_companion(&settings, &active_model, audio.len()) {
+            match self.run_mixed(mixed_mark, model, &settings, &audio) {
+                Ok(outcome) if !outcome.text.trim().is_empty() => return Ok(outcome),
+                Err(error) if matches!(error.downcast_ref(), Some(EngineError::Cancelled)) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    warn!("Mixed-language transcription failed; using the model pair: {error:#}")
+                }
+                Ok(_) => debug!("Mixed-language transcript was empty; using the model pair"),
+            }
+        }
+        let batch = self.build_batch_context(info, settings, active_model, &audio);
+        if let Some(model) = english_companion(&batch.settings, &batch.active_model) {
+            return self.decode_bilingual(mark, english_mark, &batch, model, audio);
+        }
         self.transcribe_cpp(mark, batch, audio)
     }
 
-    /// Waits out any model load, then reads what a batch transcription of
-    /// `audio` runs with: the loaded model, the settings, and the language
-    /// resolved for it.
-    fn batch_context(&self, audio: &[f32]) -> Result<BatchContext> {
+    fn run_mixed(
+        &self,
+        mark: CancelMark,
+        model: &str,
+        settings: &AppSettings,
+        audio: &[f32],
+    ) -> Result<RunOutcome> {
+        let (backend, device) = match *self
+            .preferred_device_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+        {
+            Some(index) => (Backend::Auto, DeviceSelector::Index(index)),
+            None => preferred_device(settings),
+        };
+        let spec = LoadSpec {
+            path: self.model_manager.get_model_path(model)?,
+            backend,
+            device,
+        };
+        let info = {
+            let mut cached = self.mixed_model.lock().unwrap_or_else(|e| e.into_inner());
+            let loaded = cached.as_ref().and_then(|current| {
+                (current.path == spec.path
+                    && current.backend == spec.backend
+                    && current.device == spec.device)
+                    .then(|| self.mixed_engine.loaded())
+                    .flatten()
+            });
+            match loaded {
+                Some(info) => info,
+                None => {
+                    let info = self.mixed_engine.load(spec.clone()).map_err(engine_error)?;
+                    *cached = Some(spec);
+                    info
+                }
+            }
+        };
+        let setup = run_setup(
+            &info,
+            settings,
+            LanguageDecision {
+                language: None,
+                source: LanguageSource::Model,
+            },
+        );
+        let transcript = self
+            .mixed_engine
+            .transcribe_since(mark, audio.to_vec(), setup.run_options.clone())
+            .map_err(engine_error)?;
+        let (mut text, model_detected_language) = join_chunks(vec![transcript]);
+        if echoes_vocabulary(&text, &setup.run_options.vocabulary) {
+            text.clear();
+        }
+        self.set_last_backend(&info.backend);
+        debug!("Mixed-language model '{}' ran on '{}'", model, info.backend);
+        Ok(RunOutcome {
+            setup,
+            text,
+            model_detected_language,
+        })
+    }
+
+    fn decode_bilingual(
+        &self,
+        mark: CancelMark,
+        english_mark: CancelMark,
+        batch: &BatchContext,
+        english_model: &str,
+        audio: Vec<f32>,
+    ) -> Result<RunOutcome> {
+        let vad_backend = batch.settings.vad_backend;
+        let app = self.app_handle.clone();
+        let mut chunker =
+            chunking::Chunker::new(Box::new(move || create_detector(vad_backend, &app)));
+        let mut chunks = chunker.push(audio);
+        chunks.extend(chunker.finish());
+        if batch.settings.selected_language == "auto" {
+            chunks = chunks
+                .into_iter()
+                .flat_map(|clip| {
+                    chunking::split_language_pauses(clip, || {
+                        create_detector(vad_backend, &self.app_handle)
+                    })
+                })
+                .collect();
+        }
+        let recheck_language = chunks.len() > 1;
+        let plan = self.language_plan(&batch.settings, &batch.active_model, &batch.info);
+        let mut transcripts = Vec::new();
+        let mut output_setup = None;
+        for chunk in chunks {
+            let setup = if recheck_language {
+                self.setup_for(&batch.info, &batch.settings, &plan, &chunk)
+            } else {
+                batch.setup.clone()
+            };
+            let check_english_fallback = setup.language.intent() == "en"
+                && setup.language.source == LanguageSource::Fallback
+                && batch.settings.selected_language == "auto";
+            let (transcript, setup) = match setup.language.intent() {
+                "en" | "hi"
+                    if check_english_fallback
+                        || (setup.language.intent() == "hi"
+                            && batch.settings.selected_language == "auto") =>
+                {
+                    let source = setup.language.source;
+                    let hindi_setup = if check_english_fallback {
+                        // Low confidence from acoustic language detection is
+                        // not a reason to exclude the paired Hindi recognizer.
+                        run_setup(
+                            &batch.info,
+                            &batch.settings,
+                            LanguageDecision {
+                                language: Some("hi".into()),
+                                source,
+                            },
+                        )
+                    } else {
+                        setup
+                    };
+                    let english_audio = chunk.clone();
+                    let (native, english) = thread::scope(|scope| {
+                        let companion = scope.spawn(|| {
+                            self.run_english(
+                                english_mark,
+                                english_model,
+                                &batch.settings,
+                                source,
+                                english_audio,
+                            )
+                        });
+                        let native = self.run_batch(
+                            mark,
+                            chunk,
+                            &hindi_setup.run_options,
+                            &batch.active_model,
+                        );
+                        let english = companion.join().unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!("English model worker panicked"))
+                        });
+                        (native, english)
+                    });
+                    match (native, english) {
+                        (Err(EngineError::Cancelled), _) => {
+                            return Err(engine_error(EngineError::Cancelled))
+                        }
+                        (_, Err(e))
+                            if matches!(
+                                e.downcast_ref::<EngineError>(),
+                                Some(EngineError::Cancelled)
+                            ) =>
+                        {
+                            return Err(e)
+                        }
+                        (Ok(native), Ok(english))
+                            if check_english_fallback
+                                && !english.0.text.trim().is_empty()
+                                && !bilingual::has_hindi_grammar(&native.text) =>
+                        {
+                            english
+                        }
+                        (Ok(mut native), Ok((english, english_setup))) => {
+                            let combined = bilingual::combine(&native.text, &english.text);
+                            if combined != native.text {
+                                debug!("Bilingual decoders agreed on English words in the Hindi hypothesis");
+                            }
+                            if combined != native.text
+                                && !combined.chars().any(bilingual::is_devanagari)
+                            {
+                                native.text = combined;
+                                (native, english_setup)
+                            } else {
+                                native.text = combined;
+                                (native, hindi_setup)
+                            }
+                        }
+                        (Ok(native), Err(e)) => {
+                            warn!("English cross-check failed, using the main transcript: {e:#}");
+                            (native, hindi_setup)
+                        }
+                        (Err(e), Ok(english)) if check_english_fallback => {
+                            warn!("Hindi cross-check failed, using the English fallback: {e}");
+                            english
+                        }
+                        (Err(e), _) => return Err(engine_error(e)),
+                    }
+                }
+                "en" => match self.run_english(
+                    english_mark,
+                    english_model,
+                    &batch.settings,
+                    setup.language.source,
+                    chunk.clone(),
+                ) {
+                    Ok(result) => result,
+                    Err(e) if e.is::<EngineError>() => return Err(e),
+                    Err(e) => {
+                        warn!("English model unavailable, using the main model: {e:#}");
+                        (
+                            self.run_batch(mark, chunk, &setup.run_options, &batch.active_model)
+                                .map_err(engine_error)?,
+                            setup,
+                        )
+                    }
+                },
+                _ => (
+                    self.run_batch(mark, chunk, &setup.run_options, &batch.active_model)
+                        .map_err(engine_error)?,
+                    setup,
+                ),
+            };
+            if output_setup.is_none() || transcript.text.chars().any(bilingual::is_devanagari) {
+                output_setup = Some(setup);
+            }
+            transcripts.push(transcript);
+        }
+        let (text, model_detected_language) = join_chunks(transcripts);
+        Ok(RunOutcome {
+            setup: output_setup.unwrap_or_else(|| batch.setup.clone()),
+            text,
+            model_detected_language,
+        })
+    }
+
+    fn run_english(
+        &self,
+        mark: CancelMark,
+        model: &str,
+        settings: &AppSettings,
+        source: LanguageSource,
+        pcm: Vec<f32>,
+    ) -> Result<(Transcript, RunSetup)> {
+        self.touch_activity();
+        let path = self.model_manager.get_model_path(model)?;
+        let info = {
+            let mut loaded_path = self
+                .english_model_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let loaded = (loaded_path.as_ref() == Some(&path))
+                .then(|| self.english_engine.loaded())
+                .flatten();
+            match loaded {
+                Some(info) => info,
+                None => {
+                    let info = self
+                        .english_engine
+                        .load(LoadSpec {
+                            path: path.clone(),
+                            backend: Backend::Cpu,
+                            device: DeviceSelector::Auto,
+                        })
+                        .map_err(engine_error)?;
+                    *loaded_path = Some(path);
+                    info
+                }
+            }
+        };
+        let mut setup = run_setup(
+            &info,
+            settings,
+            LanguageDecision {
+                language: Some("en".into()),
+                source,
+            },
+        );
+        setup.run_options.timestamps = TimestampKind::None;
+        let mut transcript = self
+            .english_engine
+            .transcribe_since(mark, pcm, setup.run_options.clone())
+            .map_err(engine_error)?;
+        self.set_last_backend(&info.backend);
+        if echoes_vocabulary(&transcript.text, &setup.run_options.vocabulary) {
+            transcript.text.clear();
+        }
+        Ok((transcript, setup))
+    }
+
+    /// Waits out any model load and reads the loaded engine, settings, and active model.
+    fn wait_loaded_batch(&self) -> Result<(LoadedInfo, AppSettings, String)> {
         {
             let mut is_loading = self.is_loading.lock().unwrap();
             while *is_loading {
@@ -1168,14 +1551,33 @@ impl TranscriptionManager {
         let active_model = self
             .get_current_model()
             .unwrap_or_else(|| settings.selected_model.clone());
+        Ok((info, settings, active_model))
+    }
+
+    /// Resolves language selection and run options for a batch transcription.
+    fn build_batch_context(
+        &self,
+        info: LoadedInfo,
+        settings: AppSettings,
+        active_model: String,
+        audio: &[f32],
+    ) -> BatchContext {
         let plan = self.language_plan(&settings, &active_model, &info);
         let setup = self.setup_for(&info, &settings, &plan, audio);
-        Ok(BatchContext {
+        BatchContext {
             info,
             settings,
             active_model,
             setup,
-        })
+        }
+    }
+
+    /// Waits out any model load, then reads what a batch transcription of
+    /// `audio` runs with: the loaded model, the settings, and the language
+    /// resolved for it.
+    fn batch_context(&self, audio: &[f32]) -> Result<BatchContext> {
+        let (info, settings, active_model) = self.wait_loaded_batch()?;
+        Ok(self.build_batch_context(info, settings, active_model, audio))
     }
 
     /// How a transcription on `model_id` picks its language, decided before
@@ -1302,6 +1704,9 @@ impl TranscriptionManager {
                 TimestampKind::None
             };
         }
+        if let Some(info) = self.engine.loaded() {
+            self.set_last_backend(&info.backend);
+        }
         self.engine
             .transcribe_since(mark, pcm, options)
             .inspect_err(|e| {
@@ -1325,6 +1730,51 @@ struct BatchContext {
     settings: AppSettings,
     active_model: String,
     setup: RunSetup,
+}
+
+pub(crate) fn english_companion<'a>(settings: &'a AppSettings, model: &str) -> Option<&'a str> {
+    let pair = settings.bilingual_models.as_ref()?;
+    (pair.hindi == model
+        && matches!(settings.selected_language.as_str(), "auto" | "en")
+        && !settings.translate_to_english)
+        .then_some(pair.english.as_str())
+}
+
+fn mixed_companion_configured(settings: &AppSettings, model: &str) -> bool {
+    settings.selected_language == "auto"
+        && english_companion(settings, model).is_some()
+        && settings
+            .bilingual_models
+            .as_ref()
+            .and_then(|pair| pair.mixed.as_deref())
+            .is_some()
+}
+
+fn target_gpu_vram_bytes(devices: &[DeviceInfo], device: &DeviceSelector) -> Option<u64> {
+    let target = match device {
+        DeviceSelector::Index(index) => devices.iter().find(|d| d.index == Some(*index)),
+        DeviceSelector::Key(key) => devices.iter().find(|d| d.key == *key),
+        DeviceSelector::Auto => devices.iter().find(|d| d.is_gpu()),
+    }?;
+    target.is_gpu().then_some(target.memory_total)
+}
+
+fn mixed_companion<'a>(settings: &'a AppSettings, model: &str, samples: usize) -> Option<&'a str> {
+    let rate = crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE as usize;
+    if !(MIXED_MIN_SECONDS * rate..=MIXED_MAX_SECONDS * rate).contains(&samples)
+        || !mixed_companion_configured(settings, model)
+    {
+        return None;
+    }
+    settings.bilingual_models.as_ref()?.mixed.as_deref()
+}
+
+fn preferred_device(settings: &AppSettings) -> (Backend, DeviceSelector) {
+    let accelerator = settings.transcribe_accelerator;
+    match resolve_gpu_device(accelerator, settings.transcribe_gpu_device.as_deref()) {
+        Some(key) => (Backend::Auto, DeviceSelector::Key(key)),
+        None => (select_transcribe_backend(accelerator), DeviceSelector::Auto),
+    }
 }
 
 /// A finished transcription.
@@ -1366,6 +1816,7 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
 
 /// How every run of one transcription (each chunk, or a whole clip) is
 /// configured on the loaded model, and what post-processing needs to know.
+#[derive(Clone)]
 struct RunSetup {
     run_options: RunOptions,
     /// The language every run uses, and how it was chosen.
@@ -1430,7 +1881,8 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
     );
 
     let run_plan = transcribe_cpp_run_plan(
-        settings.translate_to_english,
+        settings.translate_to_english
+            && settings.automatic_translation == AutomaticTranslation::Off,
         language.intent(),
         &languages,
         model_supports_translate,
@@ -2125,6 +2577,85 @@ impl Drop for TranscriptionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_companion_respects_duration_and_explicit_language() {
+        let settings = serde_json::from_value::<AppSettings>(serde_json::json!({
+            "selected_language": "auto",
+            "bilingual_models": { "english": "en-model", "hindi": "hi-model", "mixed": "mixed-model" },
+        }))
+        .expect("settings support bilingual model selection");
+        let rate = crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE as usize;
+        assert_eq!(mixed_companion(&settings, "hi-model", 5 * rate - 1), None);
+        assert_eq!(
+            mixed_companion(&settings, "hi-model", 5 * rate),
+            Some("mixed-model")
+        );
+        assert_eq!(
+            mixed_companion(&settings, "hi-model", 30 * rate),
+            Some("mixed-model")
+        );
+        assert_eq!(mixed_companion(&settings, "hi-model", 30 * rate + 1), None);
+        assert_eq!(mixed_companion(&settings, "other-model", 10 * rate), None);
+
+        let mut fixed = settings;
+        fixed.selected_language = "en".into();
+        assert_eq!(mixed_companion(&fixed, "hi-model", 10 * rate), None);
+    }
+
+    #[test]
+    fn mixed_companion_configured_and_vram_selection() {
+        let mut settings = serde_json::from_value::<AppSettings>(serde_json::json!({
+            "selected_language": "auto",
+            "bilingual_models": { "english": "en-model", "hindi": "hi-model", "mixed": "mixed-model" },
+        }))
+        .expect("settings support bilingual model selection");
+        assert!(mixed_companion_configured(&settings, "hi-model"));
+        assert!(!mixed_companion_configured(&settings, "other-model"));
+        settings.translate_to_english = true;
+        assert!(!mixed_companion_configured(&settings, "hi-model"));
+
+        let gpu_4g = DeviceInfo {
+            name: "Vulkan0".into(),
+            description: "RTX 3050 A".into(),
+            kind: "vulkan".into(),
+            device_type: transcribe_cpp::DeviceType::Gpu,
+            device_id: None,
+            device_uuid: None,
+            memory_total: 3892 * 1024 * 1024,
+            index: Some(0),
+            key: "gpu0".into(),
+        };
+        let cpu = DeviceInfo {
+            name: "CPU".into(),
+            description: "CPU".into(),
+            kind: "cpu".into(),
+            device_type: transcribe_cpp::DeviceType::Cpu,
+            device_id: None,
+            device_uuid: None,
+            memory_total: 16024 * 1024 * 1024,
+            index: Some(1),
+            key: "cpu".into(),
+        };
+        let devices = vec![gpu_4g.clone(), cpu];
+        assert_eq!(
+            target_gpu_vram_bytes(&devices, &DeviceSelector::Auto),
+            Some(gpu_4g.memory_total)
+        );
+        assert_eq!(
+            target_gpu_vram_bytes(&devices, &DeviceSelector::Index(0)),
+            Some(gpu_4g.memory_total)
+        );
+        assert_eq!(
+            target_gpu_vram_bytes(&devices, &DeviceSelector::Key("gpu0".into())),
+            Some(gpu_4g.memory_total)
+        );
+        assert_eq!(
+            target_gpu_vram_bytes(&devices, &DeviceSelector::Index(1)),
+            None
+        );
+        assert!(gpu_4g.memory_total < MIXED_DUAL_GPU_MIN_VRAM_BYTES);
+    }
 
     fn languages(codes: &[&str]) -> Vec<String> {
         codes.iter().map(|code| (*code).to_string()).collect()

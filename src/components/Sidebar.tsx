@@ -67,7 +67,9 @@ export const SECTIONS_CONFIG = {
     labelKey: "sidebar.postProcessing",
     icon: Sparkles,
     component: PostProcessingSettings,
-    enabled: (settings) => settings?.post_process_enabled ?? false,
+    enabled: (settings) =>
+      !!settings?.post_process_enabled ||
+      (settings?.automatic_translation ?? "off") !== "off",
   },
   debug: {
     labelKey: "sidebar.debug",

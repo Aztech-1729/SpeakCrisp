@@ -776,6 +776,20 @@ async setActiveModel(modelId: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async setBilingualModels(models: BilingualModels | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_bilingual_models", { models }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setAutomaticTranslation(target: AutomaticTranslation) : Promise<void> {
+    await TAURI_INVOKE("set_automatic_translation", { target });
+},
+async setRomanizeHindi(enabled: boolean) : Promise<void> {
+    await TAURI_INVOKE("set_romanize_hindi", { enabled });
+},
 async getCurrentModel() : Promise<Result<string, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_current_model") };
@@ -961,6 +975,26 @@ async unloadModelManually() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getRecognitionProvider() : Promise<Result<RecognitionProviderStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_recognition_provider") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The credential is saved locally. It is never returned to the webview,
+ * included in a URL, or included in a diagnostic.
+ */
+async setRecognitionProvider(provider: RecognitionProvider, apiKey: string | null, port: number | null, model: string | null) : Promise<Result<RecognitionProviderStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_recognition_provider", { provider, apiKey, port, model }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getHistoryEntries(cursor: number | null, limit: number | null) : Promise<Result<PaginatedHistory, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_history_entries", { cursor, limit }) };
@@ -1135,7 +1169,7 @@ whats_new_last_seen_version?: string; selected_model?: string; onboarding_comple
  * Which input channel to use on the selected microphone device.
  * None means "average all channels" (original behavior).
  */
-selected_channel?: number | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; selected_language?: string; 
+selected_channel?: number | null; clamshell_microphone?: string | null; selected_output_device?: string | null; translate_to_english?: boolean; automatic_translation: AutomaticTranslation; romanize_hindi: boolean; bilingual_models: BilingualModels | null; selected_language?: string;
 /**
  * Every language the person dictates in (codes, e.g. ["en", "zh"]),
  * picked during onboarding. Empty until then.
@@ -1200,7 +1234,9 @@ export type AutoUnavailableReason =
  * None of their languages fit the model.
  */
 { kind: "no_match" }
+export type AutomaticTranslation = "off" | "english" | "hindi"
 export type AvailableAccelerators = { transcribe: string[]; gpu_devices: GpuDeviceOption[] }
+export type BilingualModels = { english: string; hindi: string; mixed: string | null }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 /**
  * Script applied to Mandarin and Cantonese output. Traditional carries its region
@@ -1401,6 +1437,8 @@ export type PostProcessApiFormat =
  */
 "anthropic"
 export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean; api_format?: PostProcessApiFormat }
+export type RecognitionProvider = "offline" | "mai_25" | "mai_2" | "scribe_v2" | "gpt_4o" | "nova_3" | "open_router" | "gemini" | "finch" | "saaras_4" | "local_server"
+export type RecognitionProviderStatus = { provider: RecognitionProvider; configured_keys: string[]; port: number | null; model: string; openrouter_model: string }
 /**
  * Recording phase events for windows that follow along (onboarding's Try it).
  */

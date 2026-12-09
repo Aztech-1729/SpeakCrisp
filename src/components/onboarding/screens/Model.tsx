@@ -72,6 +72,7 @@ interface ModelProps {
   onBack?: () => void;
   /** The picked model (catalog id), once Download or Continue is pressed. */
   onChoose: (modelId: string) => void;
+  alternative?: React.ReactNode;
 }
 
 /** Screen 3: pick one of three suggested models, or Show all for the table. */
@@ -80,6 +81,7 @@ export const Model: React.FC<ModelProps> = ({
   models,
   onBack,
   onChoose,
+  alternative,
 }) => {
   const { t, i18n } = useTranslation();
   const words = useDownloadWords();
@@ -182,6 +184,7 @@ export const Model: React.FC<ModelProps> = ({
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (target?.closest('[role="dialog"]')) return;
       if (!isTyping(e)) return;
       e.preventDefault();
       open(e.key);
@@ -557,6 +560,7 @@ export const Model: React.FC<ModelProps> = ({
             {t("onboarding.model.showAll", { count: models.offered.length })}
             <Chevron />
           </button>
+          {alternative && <div className="mt-2 self-start">{alternative}</div>}
         </ScreenMain>
       </OnboardingShell>
     );
@@ -628,6 +632,7 @@ export const Model: React.FC<ModelProps> = ({
           onEscape={close}
           focusOnMount
         />
+        {alternative && <div className="mt-2 self-start">{alternative}</div>}
       </ScreenMain>
     </OnboardingShell>
   );

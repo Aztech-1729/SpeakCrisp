@@ -1,0 +1,102 @@
+[
+  {
+    "id": "indic-transcribe-flex",
+    "name": "Indic-Transcribe Flex",
+    "description": "Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.",
+    "repository": "paribompally/indic-transcribe-flex-gguf",
+    "revision": "63c619e5b16cca525294143a679a5a74b3c8f5b9",
+    "family": "canary",
+    "languages": [
+      "as",
+      "bho",
+      "bn",
+      "brx",
+      "doi",
+      "en",
+      "gu",
+      "hi",
+      "kn",
+      "kok",
+      "ks",
+      "mai",
+      "ml",
+      "mni",
+      "mr",
+      "ne",
+      "or",
+      "pa",
+      "sa",
+      "sat",
+      "sd",
+      "ta",
+      "te",
+      "ur"
+    ],
+    "capabilities": {
+      "streaming": false,
+      "translate": false,
+      "languageDetection": false
+    },
+    "quant": "Q8_0",
+    "role": "asr",
+    "minEngine": "0.6.0",
+    "files": {
+      "Q8_0": {
+        "filename": "indic-transcribe-flex-Q8_0.gguf",
+        "size": 1410453952,
+        "sha256": "1084edcfe3abc21c413ae956580d761f844baf4d687d385c94b09a54fe57e2ab"
+      }
+    }
+  },
+  {
+    "id": "indic-transcribe-core",
+    "name": "Indic-Transcribe Core",
+    "description": "Built with Indic-Transcribe-Core from Bodhan AI / AI4Bharat.",
+    "repository": "adidsh/indic-transcribe-core-int8-onnx",
+    "revision": "6c9aa2419eecb30d49b68170e5b5bfe4075e94a7",
+    "family": "canary",
+    "languages": [
+      "as",
+      "bhb",
+      "bho",
+      "bn",
+      "brx",
+      "doi",
+      "en",
+      "gu",
+      "hi",
+      "kn",
+      "kok",
+      "ks",
+      "mai",
+      "ml",
+      "mni",
+      "mr",
+      "ne",
+      "or",
+      "pa",
+      "sa",
+      "sat",
+      "sd",
+      "ta",
+      "te",
+      "ur"
+    ],
+    "capabilities": {
+      "streaming": false,
+      "translate": false,
+      "languageDetection": false
+    },
+    "quant": "Q8_0",
+    "role": "asr",
+    "minEngine": "0.6.0",
+    "files": {
+      "Q8_0": {
+        "filename": "indic_transcribe_core-q8_0.gguf",
+        "repository_path": "gguf/indic_transcribe_core-q8_0.gguf",
+        "size": 1611790016,
+        "sha256": "eeb1cbb9aabc3568eb5308cc534d46c1b2edb2e88886bc0f74262b5925a29bca"
+      }
+    }
+  }
+]

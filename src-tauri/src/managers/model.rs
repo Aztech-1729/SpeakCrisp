@@ -2004,6 +2004,11 @@ impl ModelManager {
             "Downloading {} from {}@{} ({})",
             model_id, repo_id, revision, filename
         );
+        if let Some(publisher) = crate::catalog::publisher_file(&repo_id, &revision, filename) {
+            return self
+                .download_verified_file(&transfer.progress, filename, &publisher, cancel_token)
+                .await;
+        }
 
         // hf-hub has no working internal retry (its retry knobs are hardcoded
         // to zero), so a single transient fault — dropped connection, a 429
@@ -2184,7 +2189,7 @@ impl ModelManager {
             for mirror in mirrors {
                 info!("Falling back to mirror for {}: {}", model_id, mirror.url);
                 match self
-                    .download_from_mirror(
+                    .download_verified_file(
                         &transfer.progress,
                         filename,
                         mirror,
@@ -2220,14 +2225,14 @@ impl ModelManager {
         Ok(true)
     }
 
-    /// Direct-HTTP download of a catalog model's file from a mirror into the
+    /// Direct-HTTP download of a catalog model's file into the
     /// models dir (HF-model resolution accepts that location too). Returns
     /// `Ok(true)` on completion, `Ok(false)` if cancelled (partial kept).
-    async fn download_from_mirror(
+    async fn download_verified_file(
         &self,
         progress: &ProgressTarget,
         filename: &str,
-        mirror: &crate::catalog::MirrorFile,
+        source: &crate::catalog::MirrorFile,
         cancel_token: CancellationToken,
     ) -> Result<bool> {
         fs::create_dir_all(&self.models_dir)?;
@@ -2241,10 +2246,10 @@ impl ModelManager {
         match self
             .download_http_resumable(
                 progress,
-                &mirror.url,
+                &source.url,
                 &partial_path,
-                Some(mirror.size_bytes),
-                Some(&mirror.sha256),
+                Some(source.size_bytes),
+                Some(&source.sha256),
                 &cancel_token,
             )
             .await?
@@ -2253,7 +2258,7 @@ impl ModelManager {
             HttpDownloadOutcome::Completed => {
                 fs::rename(&partial_path, &model_path)?;
                 info!(
-                    "Mirror download of {} completed and verified ({:?})",
+                    "Download of {} completed and verified ({:?})",
                     filename, model_path
                 );
                 Ok(true)

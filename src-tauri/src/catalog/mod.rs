@@ -112,6 +112,8 @@ struct CatalogCaps {
 #[derive(Deserialize)]
 struct CatalogFile {
     filename: String,
+    /// Repository path when the download is nested but the local file is flat.
+    repository_path: Option<String>,
     size: u64,
     sha256: String,
 }
@@ -314,10 +316,18 @@ static ROOT: Lazy<CatalogRoot> = Lazy::new(|| {
     root
 });
 
+static EXTRA_MODELS: Lazy<Vec<CatalogModel>> = Lazy::new(|| {
+    serde_json::from_str(include_str!("extra-models.json"))
+        .expect("SpeakCrisp models follow the bundled catalog schema")
+});
+
 /// Transcription models: the only role Handy can load. Language ID, VAD and
 /// diarization models are published alongside them but produce no text.
 fn transcription_models() -> impl Iterator<Item = &'static CatalogModel> {
-    ROOT.models.iter().filter(|m| m.role == "asr")
+    ROOT.models
+        .iter()
+        .filter(|m| m.role == "asr")
+        .chain(EXTRA_MODELS.iter())
 }
 
 /// Every language a transcription model in the catalog hears, as identities:
@@ -381,6 +391,23 @@ pub struct MirrorFile {
     pub size_bytes: u64,
 }
 
+/// Additional models are served only from their publishers' repositories.
+pub fn publisher_file(repo: &str, revision: &str, filename: &str) -> Option<MirrorFile> {
+    let model = EXTRA_MODELS
+        .iter()
+        .find(|model| model.repository == repo && model.revision == revision)?;
+    let file = model
+        .files
+        .values()
+        .find(|file| file.filename == filename)?;
+    let path = file.repository_path.as_deref().unwrap_or(filename);
+    Some(MirrorFile {
+        url: format!("https://huggingface.co/{repo}/resolve/{revision}/{path}"),
+        sha256: file.sha256.clone(),
+        size_bytes: file.size,
+    })
+}
+
 /// Ordered mirror URLs for an offered catalog model's file — any listed quant,
 /// not just the default — or empty when the model isn't offered from the
 /// catalog. `model_id` is the registry id (`"{repo_id}/{filename}"`). (The
@@ -398,6 +425,9 @@ pub fn mirror_fallbacks(model_id: &str) -> Vec<MirrorFile> {
     else {
         return Vec::new();
     };
+    if EXTRA_MODELS.iter().any(|model| model.id == m.id) {
+        return Vec::new();
+    }
     mirror_files(
         &m.repository,
         &m.revision,
@@ -570,15 +600,29 @@ mod tests {
     }
 
     #[test]
-    fn every_offered_model_has_mirror_fallbacks_with_hashes() {
-        // The mirror fallback is the safety net for HF outages and blocked
-        // networks; an offered entry without one silently loses that net.
+    fn every_offered_model_has_verified_download_sources() {
         for d in CATALOG.iter() {
-            let mirrors = mirror_fallbacks(&d.id);
-            assert!(!mirrors.is_empty(), "{}: no mirror fallbacks", d.id);
-            for m in &mirrors {
-                assert_eq!(m.sha256.len(), 64, "{}: mirror entry lacks a sha256", d.id);
-                assert!(m.size_bytes > 0, "{}: mirror entry lacks a size", d.id);
+            let mut sources = mirror_fallbacks(&d.id);
+            if let ModelSource::HuggingFace { repo_id, revision } = &d.source {
+                let file = default_quant_file(&d.files, d.default_quant.as_deref()).unwrap();
+                if let Some(publisher) = publisher_file(repo_id, revision, &file.filename) {
+                    assert!(sources.is_empty(), "the publisher hosts {}", d.id);
+                    sources.push(publisher);
+                }
+            }
+            assert!(
+                !sources.is_empty(),
+                "{}: no verified download sources",
+                d.id
+            );
+            for m in &sources {
+                assert_eq!(
+                    m.sha256.len(),
+                    64,
+                    "{}: download entry lacks a sha256",
+                    d.id
+                );
+                assert!(m.size_bytes > 0, "{}: download entry lacks a size", d.id);
                 assert!(m.url.starts_with("https://"), "{}: bad url {}", d.id, m.url);
             }
         }

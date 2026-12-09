@@ -120,6 +120,18 @@ pub async fn delete_model(
 ) -> Result<(), String> {
     // If deleting the active model, unload it and clear the setting
     let settings = get_settings(&app_handle);
+    let deleting_mixed = settings
+        .bilingual_models
+        .as_ref()
+        .and_then(|pair| pair.mixed.as_deref())
+        == Some(model_id.as_str());
+    if deleting_mixed {
+        transcription_manager.ensure_model_unlocked()?;
+        let unloading = transcription_manager.unload_mixed_companion();
+        tauri::async_runtime::spawn_blocking(move || unloading.wait())
+            .await
+            .map_err(|e| format!("Failed to unload mixed model: {e}"))?;
+    }
     if settings.selected_model == model_id {
         transcription_manager.ensure_model_unlocked()?;
         // Waits for the worker to exit (behind any transcription in progress)
@@ -139,7 +151,17 @@ pub async fn delete_model(
         // The UI only shows a generic failure message, so the cause has to be logged.
         error!("Model delete failed for {}: {}", model_id, e);
         e.to_string()
-    })
+    })?;
+    if deleting_mixed {
+        let mut settings = get_settings(&app_handle);
+        if let Some(pair) = &mut settings.bilingual_models {
+            if pair.mixed.as_deref() == Some(&model_id) {
+                pair.mixed = None;
+                write_settings(&app_handle, settings);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Shared logic for switching the active model, used by both the Tauri command
@@ -214,6 +236,73 @@ pub fn switch_active_model(app: &AppHandle, model_id: &str) -> Result<(), String
     }
 
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_bilingual_models(
+    app: AppHandle,
+    models: Option<crate::settings::BilingualModels>,
+) -> Result<(), String> {
+    let manager = app.state::<Arc<ModelManager>>();
+    let transcription = app.state::<Arc<TranscriptionManager>>();
+    transcription.ensure_model_unlocked()?;
+    if let Some(pair) = &models {
+        if pair.english == pair.hindi {
+            return Err("Choose two distinct models".into());
+        }
+        for (id, language) in [(&pair.english, "en"), (&pair.hindi, "hi")] {
+            let available = manager.get_model_info(id).is_some_and(|info| {
+                info.is_downloaded && info.supported_languages.iter().any(|code| code == language)
+            });
+            if !available {
+                return Err(format!("The selected model for {language} must be downloaded and support that language"));
+            }
+        }
+        if let Some(mixed) = &pair.mixed {
+            let available = mixed != &pair.hindi
+                && mixed != &pair.english
+                && manager.get_model_info(mixed).is_some_and(|info| {
+                    info.is_downloaded
+                        && ["en", "hi"]
+                            .iter()
+                            .all(|lang| info.supported_languages.iter().any(|code| code == lang))
+                });
+            if !available {
+                return Err(
+                    "Choose a separate downloaded model that supports English and Hindi".into(),
+                );
+            }
+        }
+        if get_settings(&app).selected_model != pair.hindi {
+            switch_active_model(&app, &pair.hindi)?;
+        }
+    }
+    let mut settings = get_settings(&app);
+    settings.bilingual_models = models;
+    write_settings(&app, settings);
+    transcription.unload_bilingual_companions();
+    transcription.reload_model_on_next_use();
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_automatic_translation(app: AppHandle, target: crate::settings::AutomaticTranslation) {
+    let mut settings = get_settings(&app);
+    settings.automatic_translation = target;
+    if target != crate::settings::AutomaticTranslation::Off {
+        settings.translate_to_english = false;
+    }
+    write_settings(&app, settings);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_romanize_hindi(app: AppHandle, enabled: bool) {
+    let mut settings = get_settings(&app);
+    settings.romanize_hindi = enabled;
+    write_settings(&app, settings);
 }
 
 #[tauri::command]

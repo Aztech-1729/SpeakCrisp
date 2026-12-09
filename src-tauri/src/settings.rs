@@ -361,6 +361,22 @@ pub enum LanguageDetectionMode {
     Always,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomaticTranslation {
+    #[default]
+    Off,
+    English,
+    Hindi,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+pub struct BilingualModels {
+    pub english: String,
+    pub hindi: String,
+    pub mixed: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub(crate) struct SecretMap(HashMap<String, String>);
@@ -453,6 +469,9 @@ pub struct AppSettings {
     pub selected_output_device: Option<String>,
     #[serde(default = "default_translate_to_english")]
     pub translate_to_english: bool,
+    pub automatic_translation: AutomaticTranslation,
+    pub romanize_hindi: bool,
+    pub bilingual_models: Option<BilingualModels>,
     #[serde(default = "default_selected_language")]
     pub selected_language: String,
     /// Every language the person dictates in (codes, e.g. ["en", "zh"]),
@@ -1032,6 +1051,9 @@ pub fn get_default_settings() -> AppSettings {
         clamshell_microphone: None,
         selected_output_device: None,
         translate_to_english: false,
+        automatic_translation: AutomaticTranslation::Off,
+        romanize_hindi: false,
+        bilingual_models: None,
         selected_language: "auto".to_string(),
         overlay_position: default_overlay_position(),
         debug_mode: false,

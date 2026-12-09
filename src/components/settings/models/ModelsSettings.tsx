@@ -12,10 +12,15 @@ import {
 import RetiredModelsNotice from "./RetiredModelsNotice";
 import { ModelRow } from "./ModelRow";
 import { Legend } from "./Legend";
+import { BilingualModelsSettings } from "./BilingualModelsSettings";
+import { RecognitionProviderSettings } from "./RecognitionProviderSettings";
+import { ModelBenchmarks } from "./ModelBenchmarks";
 import { useModelEntries } from "./modelEntries";
+import extraModels from "../../../../src-tauri/src/catalog/extra-models.json";
 
 /** Past this many models on disk, the rest fold under "Show N more". */
 const YOURS_LIMIT = 5;
+const extraOfflineRepos = new Set(extraModels.map((model) => model.repository));
 
 /** Look for model files added outside Handy: quiet, beside its section's name. */
 const Rescan: React.FC = () => {
@@ -65,6 +70,17 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
   }
 
   const keep = (xs: typeof lists.yours) => xs.filter(matches);
+  const isExtraOffline = ({ id }: { id: string }) =>
+    extraOfflineRepos.has(id.slice(0, id.lastIndexOf("/")));
+  const extraOffline = lists.untested.filter(isExtraOffline);
+  const otherUntested = lists.untested.filter(
+    (entry) => !isExtraOffline(entry),
+  );
+  const extraSection = {
+    key: "extraOffline",
+    label: t("settings.models.dictationService.extraOffline"),
+    rows: keep(extraOffline),
+  };
   const moreButton = !searching && lists.yours.length > YOURS_LIMIT && (
     <button
       type="button"
@@ -100,10 +116,11 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           label: t("modelTable.missingLanguage"),
           rows: keep(lists.partial),
         },
+        extraSection,
         {
           key: "untested",
           label: t("settings.models.sections.untested"),
-          rows: filters.query.trim() ? keep(lists.untested) : [],
+          rows: filters.query.trim() ? keep(otherUntested) : [],
           note: t("settings.models.untestedNote"),
         },
       ]
@@ -133,6 +150,7 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           label: t("modelTable.missingLanguage"),
           rows: lists.partial,
         },
+        extraSection,
       ];
 
   return (
@@ -141,15 +159,20 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
           grades are for. */}
       <div className="mb-4 flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h1 className="glass-page-title">{t("settings.models.title")}</h1>
-        {onChangeLanguages && (
-          <button
-            type="button"
-            onClick={onChangeLanguages}
-            className="glass-section-action shrink-0 cursor-pointer rounded-sm text-sm underline-offset-4 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
-          >
-            {t("settings.models.changeLanguages")}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {onChangeLanguages && (
+            <button
+              type="button"
+              onClick={onChangeLanguages}
+              className="glass-section-action shrink-0 cursor-pointer rounded-sm text-sm underline-offset-4 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
+            >
+              {t("settings.models.changeLanguages")}
+            </button>
+          )}
+          <RecognitionProviderSettings />
+          <BilingualModelsSettings />
+          <ModelBenchmarks />
+        </div>
       </div>
       <div className="mx-[12px] mb-[16px] flex-none empty:hidden">
         <RetiredModelsNotice />
@@ -166,10 +189,10 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
         actionsHead={<Legend tier={facts.tier} />}
         footer={
           !searching &&
-          lists.untested.length > 0 && (
+          otherUntested.length > 0 && (
             <Note>
               {t("settings.models.untestedHidden", {
-                count: lists.untested.length,
+                count: otherUntested.length,
               })}
             </Note>
           )

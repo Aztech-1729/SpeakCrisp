@@ -284,6 +284,13 @@ fn injected_backend_error() -> Response {
     Response::BackendError("injected backend error".to_string())
 }
 
+fn default_cpu_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 4) as i32
+}
+
 fn load(
     path: &Path,
     backend: Backend,
@@ -332,7 +339,10 @@ fn load(
     )
     .map_err(|e| format!("Failed to load model: {e}"))?;
     let session = model
-        .session()
+        .session_with(&transcribe_cpp::SessionOptions {
+            n_threads: default_cpu_threads(),
+            ..Default::default()
+        })
         .map_err(|e| format!("Failed to create session: {e}"))?;
     let bound = model.device().ok().map(|d| DeviceInfo::from_device(&d));
     let backend_name = model.backend();
@@ -522,5 +532,16 @@ fn take_stdout_for_protocol() -> io::Result<File> {
             return Err(io::Error::last_os_error());
         }
         Ok(File::from_raw_handle(handle as _))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_cpu_threads_stays_bounded() {
+        let threads = default_cpu_threads();
+        assert!((1..=4).contains(&threads));
     }
 }

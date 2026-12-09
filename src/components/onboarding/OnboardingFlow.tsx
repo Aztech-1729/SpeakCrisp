@@ -20,6 +20,7 @@ import { useOsType } from "@/hooks/useOsType";
 import { DownloadStatus } from "./DownloadStatus";
 import { useOnboardingModels } from "./useOnboardingModels";
 import { useModelStore } from "@/stores/modelStore";
+import { RecognitionProviderSettings } from "@/components/settings/models/RecognitionProviderSettings";
 import { moveScreens } from "./screenTransitions";
 import { downloadPick } from "./downloadPick";
 import "./screenTransitions.css";
@@ -212,6 +213,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           models={models}
           onBack={store.returnTo ? () => go(store.returnTo!) : back}
           onChoose={chooseModel}
+          alternative={
+            !preview && <RecognitionProviderSettings onConfigured={finish} />
+          }
         />
       );
     case "demo":

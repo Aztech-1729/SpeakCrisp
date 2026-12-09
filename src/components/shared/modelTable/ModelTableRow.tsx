@@ -202,6 +202,7 @@ export const ModelTableRow: React.FC<ModelTableRowProps> = ({
         <Values
           grading={grading}
           model={entry.model}
+          benchmarkId={actions ? entry.id : undefined}
           streaming={entry.streaming}
           sizeMb={entry.sizeMb}
           vt={vt}

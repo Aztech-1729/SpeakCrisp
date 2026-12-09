@@ -117,6 +117,60 @@ fn cut_candidates(segments: &[Range<usize>], samples: usize) -> Vec<CutCandidate
     candidates
 }
 
+/// Leave full phrases together, with a separate language decision across
+/// natural pauses. A VAD failure leaves the audio available as one chunk.
+pub(crate) fn split_language_pauses(
+    audio: Vec<f32>,
+    make_scorer: impl FnOnce() -> Result<Box<dyn SpeechScorer>>,
+) -> Vec<Vec<f32>> {
+    const MIN_PHRASE: usize = 2 * RATE;
+    const MIN_PAUSE_SECONDS: f64 = 0.25;
+    if audio.len() < 2 * MIN_PHRASE {
+        return vec![audio];
+    }
+    let cuts = (|| -> Result<Vec<usize>> {
+        let mut scorer = make_scorer()?;
+        let frame = scorer.frame_samples();
+        let full = audio.len() / frame * frame;
+        let mut scores = scorer.score(&audio[..full])?;
+        if full < audio.len() {
+            let mut tail = audio[full..].to_vec();
+            tail.resize(frame, 0.0);
+            scores.extend(scorer.score(&tail)?);
+        }
+        let segments = speech_segments(&scores, frame, audio.len());
+        let mut previous = 0;
+        Ok(cut_candidates(&segments, audio.len())
+            .into_iter()
+            .filter_map(|candidate| {
+                if candidate.gap_seconds < MIN_PAUSE_SECONDS
+                    || candidate.cut < previous + MIN_PHRASE
+                    || audio.len() - candidate.cut < MIN_PHRASE
+                {
+                    return None;
+                }
+                previous = candidate.cut;
+                Some(candidate.cut)
+            })
+            .collect())
+    })();
+    let Ok(cuts) = cuts else {
+        return vec![audio];
+    };
+    if cuts.is_empty() {
+        return vec![audio];
+    }
+    let mut start = 0;
+    cuts.into_iter()
+        .chain(std::iter::once(audio.len()))
+        .map(|end| {
+            let phrase = audio[start..end].to_vec();
+            start = end;
+            phrase
+        })
+        .collect()
+}
+
 /// Greedy, left to right from `from`: each cut is the best-scoring pause
 /// 5-40 s after the previous one, preferring long pauses near 30 s and ones
 /// that leave at least 5 s after them. With no pause, it is a hard cut at 40 s,
