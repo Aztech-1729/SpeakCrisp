@@ -1,5 +1,5 @@
 import { version as packageVersion } from "../../../../package.json";
-import banner from "../../../../assets/speakcrisp-banner.webp";
+import { Layers, Settings2 } from "lucide-react";
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
@@ -9,7 +9,9 @@ import { AppDataDirectory } from "../AppDataDirectory";
 import { AppLanguageSelector } from "../AppLanguageSelector";
 import { ShowWhatsNewOnUpdate } from "../ShowWhatsNewOnUpdate";
 import { ThemeSelector } from "../ThemeSelector";
+import { UpdateChecksToggle } from "../UpdateChecksToggle";
 import { LogDirectory } from "../debug";
+import { SpeakCrispMark } from "../../icons/SpeakCrispWordmark";
 
 export const AboutSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -29,32 +31,36 @@ export const AboutSettings: React.FC = () => {
   }, []);
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
-      <header className="relative isolate flex min-h-40 items-center overflow-hidden rounded-panel bg-slate-950 px-6 py-8 sm:min-h-52 sm:px-8">
-        <img
-          src={banner}
-          alt=""
-          className="absolute inset-0 -z-10 h-full w-full object-cover object-right"
-        />
-        <div className="absolute inset-0 -z-10 bg-linear-to-r from-slate-950 via-slate-950/70 to-transparent" />
+    <div className="max-w-4xl w-full mx-auto space-y-4">
+      <h1 className="glass-page-title">{t("sidebar.about")}</h1>
+      <header className="glass-surface flex min-h-32 items-center gap-5 p-5 sm:p-6">
+        <span className="glass-about-mark" aria-hidden="true">
+          <SpeakCrispMark large />
+        </span>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             {t("appName")}
-          </h1>
+          </h2>
           {/* eslint-disable-next-line i18next/no-literal-string */}
-          <p className="mt-2 font-mono text-sm text-teal-200">v{version}</p>
+          <p className="glass-section-action mt-2 font-mono text-sm">
+            v{version}
+          </p>
         </div>
       </header>
-      <SettingsGroup title={t("settings.about.title")}>
+      <SettingsGroup title={t("settings.about.title")} icon={<Settings2 />}>
         <AppLanguageSelector descriptionMode="tooltip" grouped={true} />
         <ThemeSelector descriptionMode="tooltip" grouped={true} />
+        <UpdateChecksToggle descriptionMode="tooltip" grouped={true} />
         <ShowWhatsNewOnUpdate descriptionMode="tooltip" grouped={true} />
 
         <AppDataDirectory descriptionMode="tooltip" grouped={true} />
         <LogDirectory grouped={true} />
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.about.acknowledgments.title")}>
+      <SettingsGroup
+        title={t("settings.about.acknowledgments.title")}
+        icon={<Layers />}
+      >
         <SettingContainer
           title={t("settings.about.acknowledgments.ggml.title")}
           description={t("settings.about.acknowledgments.ggml.description")}

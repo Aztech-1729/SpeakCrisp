@@ -3,29 +3,34 @@ import React from "react";
 interface SettingsGroupProps {
   title?: string;
   description?: string;
+  icon?: React.ReactNode;
   children: React.ReactNode;
 }
 
 export const SettingsGroup: React.FC<SettingsGroupProps> = ({
   title,
   description,
+  icon,
   children,
 }) => {
   return (
-    <div className="space-y-2">
+    <section className="glass-surface glass-settings-group">
       {title && (
-        <div className="px-4">
-          <h2 className="text-xs font-medium text-ink-3 uppercase tracking-wide">
-            {title}
+        <header className="glass-group-header">
+          <h2 className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+            {icon && (
+              <span className="glass-group-icon" aria-hidden="true">
+                {icon}
+              </span>
+            )}
+            <span>{title}</span>
           </h2>
           {description && (
             <p className="text-xs text-ink-3 mt-1">{description}</p>
           )}
-        </div>
+        </header>
       )}
-      <div className="bg-background border border-line rounded-lg overflow-visible">
-        <div className="divide-y divide-line">{children}</div>
-      </div>
-    </div>
+      <div className="divide-y divide-line">{children}</div>
+    </section>
   );
 };

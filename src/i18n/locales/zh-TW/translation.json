@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "正在聆聽",
+    "completed": "已完成",
     "transcribing": "正在轉錄...",
     "processing": "處理中...",
     "loadingModel": "正在載入模型..."

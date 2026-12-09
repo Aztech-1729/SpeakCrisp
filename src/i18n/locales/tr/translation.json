@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Dinleniyor",
+    "completed": "Tamamlandı",
     "transcribing": "Transkribe ediliyor...",
     "processing": "İşleniyor...",
     "loadingModel": "Model yükleniyor..."

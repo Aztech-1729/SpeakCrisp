@@ -136,16 +136,16 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
       ];
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+    <div className="glass-model-table mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
       {/* The title, and across from it where to change the languages the
           grades are for. */}
-      <div className="mb-[16px] flex flex-none items-center justify-between gap-[12px] px-[12px]">
-        <h1 className="text-xl font-semibold">{t("settings.models.title")}</h1>
+      <div className="mb-4 flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h1 className="glass-page-title">{t("settings.models.title")}</h1>
         {onChangeLanguages && (
           <button
             type="button"
             onClick={onChangeLanguages}
-            className="shrink-0 cursor-pointer text-sm text-text underline decoration-line-strong underline-offset-[3px] hover:decoration-text focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
+            className="glass-section-action shrink-0 cursor-pointer rounded-sm text-sm underline-offset-4 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-logo-primary"
           >
             {t("settings.models.changeLanguages")}
           </button>

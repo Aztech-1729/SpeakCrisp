@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Լսում է",
+    "completed": "Ավարտված է",
     "transcribing": "Տառադարձվում է…",
     "processing": "Մշակվում է…",
     "loadingModel": "Բեռնվում է մոդելը…"

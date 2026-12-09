@@ -51,7 +51,7 @@ const IconButton: React.FC<{
   <button
     onClick={onClick}
     disabled={disabled}
-    className={`p-1.5 rounded-md flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed disabled:text-text/20 ${
+    className={`p-1.5 rounded-lg border border-line bg-wash flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed disabled:text-text/20 ${
       active
         ? "text-logo-primary hover:text-logo-primary"
         : "text-ink-3 hover:text-logo-primary"
@@ -85,7 +85,7 @@ const TranscribePulseKeyframes: React.FC = () => (
 const FileReadRow: React.FC<{ read: FileRead }> = ({ read }) => {
   const { t } = useTranslation();
   return (
-    <div className="px-4 py-2 pb-5 flex flex-col gap-3">
+    <div className="glass-surface px-4 py-3 flex flex-col gap-3">
       <span
         className="flex items-center gap-1 min-w-0 h-7 text-sm text-ink-3"
         title={read.name}
@@ -321,7 +321,7 @@ export const HistorySettings: React.FC = () => {
     content = (
       <>
         <AudioPlayerGroup>
-          <div className="divide-y divide-line">
+          <div className="flex flex-col gap-3">
             {reads.map((read) => (
               <FileReadRow key={`read-${read.id}`} read={read} />
             ))}
@@ -347,30 +347,28 @@ export const HistorySettings: React.FC = () => {
   }
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
-      <div className="space-y-2">
-        <div className="px-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-xs font-medium text-ink-3 uppercase tracking-wide">
-              {t("settings.history.title")}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <HeaderButton
-              onClick={transcribeFile}
-              label={t("settings.history.transcribeFile")}
-              icon={FilePlus}
-            />
-            <HeaderButton
-              onClick={openRecordingsFolder}
-              label={t("settings.history.openFolder")}
-              icon={FolderOpen}
-            />
-          </div>
+    <div className="max-w-4xl w-full mx-auto space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="glass-page-title">{t("settings.history.title")}</h1>
+        <div className="flex items-center gap-2">
+          <HeaderButton
+            onClick={transcribeFile}
+            label={t("settings.history.transcribeFile")}
+            icon={FilePlus}
+          />
+          <HeaderButton
+            onClick={openRecordingsFolder}
+            label={t("settings.history.openFolder")}
+            icon={FolderOpen}
+          />
         </div>
-        <div className="bg-background border border-line rounded-lg overflow-visible">
-          {content}
-        </div>
+      </div>
+      <div
+        className={
+          loading || (!entries.length && !reads.length) ? "glass-surface" : ""
+        }
+      >
+        {content}
       </div>
     </div>
   );
@@ -465,10 +463,10 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
   }
 
   return (
-    <div className="px-4 py-2 pb-5 flex flex-col gap-3">
+    <article className="glass-surface px-4 py-3 flex flex-col gap-3">
       <div className="flex justify-between items-center gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <p className="text-sm font-medium shrink-0">{formattedDate}</p>
+          <p className="text-sm font-semibold shrink-0">{formattedDate}</p>
           {entry.source_name && (
             <span
               className="flex items-center gap-1 min-w-0 text-sm text-ink-3"
@@ -479,7 +477,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
             </span>
           )}
         </div>
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center shrink-0 gap-1">
           <IconButton
             onClick={handleCopyText}
             disabled={!hasTranscription || retrying}
@@ -537,7 +535,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       <div className="flex flex-col items-start gap-1 pb-2">
         <p
           ref={textRef}
-          className={`italic text-sm w-full ${
+          className={`text-sm w-full ${
             retrying
               ? ""
               : hasTranscription
@@ -581,6 +579,6 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       </div>
 
       <AudioPlayer onLoadRequest={handleLoadAudio} className="w-full" />
-    </div>
+    </article>
   );
 };

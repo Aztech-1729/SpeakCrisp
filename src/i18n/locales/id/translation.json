@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Mendengarkan",
+    "completed": "Selesai",
     "transcribing": "Mentranskripsikan...",
     "processing": "Memproses...",
     "loadingModel": "Memuat model..."

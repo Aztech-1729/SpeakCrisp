@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Figyelés",
+    "completed": "Kész",
     "transcribing": "Átírás...",
     "processing": "Feldolgozás...",
     "loadingModel": "Modell betöltése..."

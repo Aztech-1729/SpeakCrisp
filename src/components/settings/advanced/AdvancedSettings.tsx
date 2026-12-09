@@ -1,5 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { FileText, FlaskConical, History, Monitor, Upload } from "lucide-react";
 import { ShowOverlay } from "../ShowOverlay";
 import { ModelUnloadTimeoutSetting } from "../ModelUnloadTimeout";
 import { CustomWords } from "../CustomWords";
@@ -34,8 +35,12 @@ export const AdvancedSettings: React.FC = () => {
   const experimentalEnabled = getSetting("experimental_enabled") || false;
 
   return (
-    <div className="max-w-3xl w-full mx-auto space-y-6">
-      <SettingsGroup title={t("settings.advanced.groups.app")}>
+    <div className="max-w-4xl w-full mx-auto space-y-4">
+      <h1 className="glass-page-title">{t("sidebar.advanced")}</h1>
+      <SettingsGroup
+        title={t("settings.advanced.groups.app")}
+        icon={<Monitor />}
+      >
         <StartHidden descriptionMode="tooltip" grouped={true} />
         <AutostartToggle descriptionMode="tooltip" grouped={true} />
         <ShowTrayIcon descriptionMode="tooltip" grouped={true} />
@@ -44,14 +49,20 @@ export const AdvancedSettings: React.FC = () => {
         <ExperimentalToggle descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.advanced.groups.output")}>
+      <SettingsGroup
+        title={t("settings.advanced.groups.output")}
+        icon={<Upload />}
+      >
         <PasteMethodSetting descriptionMode="tooltip" grouped={true} />
         <TypingToolSetting descriptionMode="tooltip" grouped={true} />
         <ClipboardHandlingSetting descriptionMode="tooltip" grouped={true} />
         <AutoSubmit descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.advanced.groups.transcription")}>
+      <SettingsGroup
+        title={t("settings.advanced.groups.transcription")}
+        icon={<FileText />}
+      >
         <ToggleSwitch
           checked={getSetting("mic_rumble_filter") ?? false}
           onChange={(enabled) => updateSetting("mic_rumble_filter", enabled)}
@@ -68,7 +79,10 @@ export const AdvancedSettings: React.FC = () => {
         <AppendTrailingSpace descriptionMode="tooltip" grouped={true} />
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.advanced.groups.history")}>
+      <SettingsGroup
+        title={t("settings.advanced.groups.history")}
+        icon={<History />}
+      >
         <HistoryLimit descriptionMode="tooltip" grouped={true} />
         <RecordingRetentionPeriodSelector
           descriptionMode="tooltip"
@@ -77,7 +91,10 @@ export const AdvancedSettings: React.FC = () => {
       </SettingsGroup>
 
       {experimentalEnabled && (
-        <SettingsGroup title={t("settings.advanced.groups.experimental")}>
+        <SettingsGroup
+          title={t("settings.advanced.groups.experimental")}
+          icon={<FlaskConical />}
+        >
           <PostProcessingToggle descriptionMode="tooltip" grouped={true} />
           <KeyboardImplementationSelector
             descriptionMode="tooltip"

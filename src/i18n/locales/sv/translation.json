@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Lyssnar",
+    "completed": "Klart",
     "transcribing": "Transkriberar...",
     "processing": "Bearbetar...",
     "loadingModel": "Laddar modell..."

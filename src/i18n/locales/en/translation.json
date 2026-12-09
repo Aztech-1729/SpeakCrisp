@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Listening",
+    "completed": "Done",
     "transcribing": "Transcribing...",
     "processing": "Processing...",
     "loadingModel": "Loading model..."

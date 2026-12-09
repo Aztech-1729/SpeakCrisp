@@ -16,7 +16,7 @@
   );
   --s-muted: var(--color-ink-2);
   --s-faint: var(--color-ink-3);
-  --s-border: var(--color-line);
+  --s-border: #8ca5c97a;
   --s-hair: var(--color-wash);
 
   /* Card geometry — single source of truth for the visible overlay sizes. The
@@ -24,11 +24,9 @@
      the card's max footprint (--ov-work-w for compact, --ov-open-w for Live),
      since the card is anchored flush to the screen edge in CSS. Keep overlay.rs
      in sync when these change. */
-  --ov-rest-w: 172px; /* resting compact pill (minimal, recording) -- roomy enough
-                         for the English working label before the grow starts */
-  --ov-pill-w: 184px; /* base width / Live pill before it opens or collapses */
-  --ov-work-w: 216px; /* working pill (transcribing / polishing) -- wide enough to
-                         center longer labels; shared by Live (collapsed) + minimal */
+  --ov-rest-w: 246px; /* compact listening pill */
+  --ov-pill-w: 246px; /* Live pill before it opens */
+  --ov-work-w: 254px; /* transcribing / polishing */
   --ov-open-w: 392px; /* Live panel, expanded */
   --ov-base-h: 40px; /* control-row height (.sbase) */
   --ov-cap-max-h: 64px; /* max height of the scrolling live-text region */
@@ -117,7 +115,7 @@
   margin: 0;
 }
 
-/* Shared base card. Flat: theme surface + hairline border, no shadow or blur. */
+/* The soft reflection gives the transparent pill depth without blurring text. */
 .scard {
   width: var(--ov-pill-w);
   /* Never wider than the window: an unaccounted content zoom degrades to a
@@ -129,9 +127,11 @@
   flex-direction: column;
   flex: none; /* hold our own width; never let the stage flex shrink the card */
   transform-origin: bottom center;
-  background: var(--s-surface);
+  background:
+    radial-gradient(ellipse at 38% 0%, #849fd438, transparent 76%),
+    var(--s-surface);
   border: 1px solid var(--s-border);
-  /* Flat: no drop shadow, no backdrop blur/saturate (was a glassy gradient look). */
+  box-shadow: inset 0 1px #e1f0ff26;
   /* pop-in plays on mount; morph (width/radius) is a transition */
   animation: scard-pop 460ms cubic-bezier(0.22, 1, 0.36, 1);
   transition:
@@ -299,8 +299,7 @@
   }
 }
 
-/* base row — dot (left) | waveform (center) | timer + cancel (right).
-   Same structure for pill & panel; the dot stays anchored left in both. */
+/* Base row: state icon, visible activity, and controls. */
 .sbase {
   height: var(--ov-base-h);
   flex: none; /* the control row never squashes; only the text region gives */
@@ -324,45 +323,53 @@
   gap: 10px;
   justify-self: end;
 }
-.sdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+.smic,
+.scompletion-icon {
+  width: 16px;
+  height: 16px;
   flex: none;
-  box-sizing: border-box;
-  transition:
-    background-color 180ms ease,
-    opacity 180ms ease;
+  color: var(--s-accent);
 }
-.sdot.ready {
-  background: var(--s-accent);
-  opacity: 1;
-  animation: sdot-pulse 1.9s infinite;
+
+.smic.arming {
+  color: var(--s-muted);
 }
-/* A quiet neutral dot while the host has not delivered its first sample yet. */
-.sdot.arming {
-  background: var(--s-muted);
-  opacity: 0.45;
-  animation: none;
+
+.slistening {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
 }
-@keyframes sdot-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--s-accent-soft);
-  }
-  70% {
-    box-shadow: 0 0 0 7px transparent;
-  }
+
+.slistening .sbase-l {
+  min-width: 0;
+  padding: 0;
+  gap: 6px;
+  justify-self: stretch;
+}
+
+.slistening .sbase-r {
+  gap: 6px;
+}
+
+.slistening-label {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scomplete {
+  grid-template-columns: auto minmax(0, max-content);
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
 }
 .stimer {
   font-size: 12px;
-  color: var(--s-faint);
+  color: var(--s-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  opacity: 0;
-  transition: opacity 240ms ease 80ms;
-}
-.scard.open .stimer {
-  opacity: 1;
 }
 
 /* Waveform — reactive only after the first microphone callback. While arming,
@@ -477,4 +484,16 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scard,
+  .ov-fade,
+  .stext,
+  .scaret,
+  .swave i,
+  .sspinner {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }

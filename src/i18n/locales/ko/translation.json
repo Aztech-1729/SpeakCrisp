@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "듣는 중",
+    "completed": "완료",
     "transcribing": "텍스트로 변환 중...",
     "processing": "처리 중...",
     "loadingModel": "모델 로딩 중..."

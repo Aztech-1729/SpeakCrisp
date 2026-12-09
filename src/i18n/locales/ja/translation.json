@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "聞き取り中",
+    "completed": "完了",
     "transcribing": "文字起こし中…",
     "processing": "処理中…",
     "loadingModel": "モデルを読み込み中…"

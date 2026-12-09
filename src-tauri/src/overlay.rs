@@ -670,6 +670,35 @@ pub fn show_processing_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "processing");
 }
 
+/// Briefly confirms a successful dictation with no active warning.
+pub fn show_completed_overlay(app_handle: &AppHandle) {
+    if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
+        hide_recording_overlay(app_handle);
+        return;
+    }
+
+    let generation = OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst);
+    let handle = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        if OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
+        OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
+        show_overlay_state_on_main(&handle, "completed");
+
+        let generation = OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            let _ = handle.clone().run_on_main_thread(move || {
+                if OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst) == generation {
+                    hide_recording_overlay(&handle);
+                }
+            });
+        });
+    });
+}
+
 /// Shows `notice` in place of the session's overlay and fades it after
 /// [`NOTICE_HOLD`] unless something newer has shown. With the overlay off, it
 /// still hides the session's overlay in case the setting changed mid-session.

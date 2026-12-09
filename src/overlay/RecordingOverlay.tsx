@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Check, Mic } from "lucide-react";
 import "./RecordingOverlay.css";
 import { commands, events } from "@/bindings";
 import type {
@@ -21,6 +22,7 @@ type OverlayState =
   | "streaming"
   | "transcribing"
   | "processing"
+  | "completed"
   | "notice"
   | "live_notice";
 
@@ -94,12 +96,14 @@ const RecordingOverlay: React.FC = () => {
 
   useEffect(() => {
     const setupEventListeners = async () => {
+      let showRevision = 0;
       const unlistenNotice = await listen<Notice>("overlay-notice", (event) => {
         clearTimeout(fadeTimerRef.current);
         setNotice(event.payload);
       });
 
       const unlistenShow = await listen("show-overlay", async (event) => {
+        const revision = ++showRevision;
         const overlayState = event.payload as OverlayState;
         clearTimeout(fadeTimerRef.current);
         if (!isNoticeState(overlayState)) setNotice(null);
@@ -111,6 +115,7 @@ const RecordingOverlay: React.FC = () => {
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
           setStreamText({ committed: "", tentative: "" });
+          setElapsed(0);
         }
 
         await syncLanguageFromSettings();
@@ -118,6 +123,7 @@ const RecordingOverlay: React.FC = () => {
         // bottom one; read the placement so the layout can flip to match.
         try {
           const settings = await commands.getAppSettings();
+          if (revision !== showRevision) return;
           if (settings.status === "ok") {
             setPosition(
               settings.data.overlay_position === "top" ? "top" : "bottom",
@@ -126,11 +132,11 @@ const RecordingOverlay: React.FC = () => {
         } catch {
           // Keep the previous/default placement if settings can't be read.
         }
+        if (revision !== showRevision) return;
         setState(overlayState);
         if (overlayState === "streaming") {
           setPhase("listening");
           setWorkKind("transcribing");
-          setElapsed(0);
           setLoadNoticeShown(false);
           setSession((s) => s + 1); // remount the card fresh for this session
         }
@@ -138,6 +144,7 @@ const RecordingOverlay: React.FC = () => {
       });
 
       const unlistenHide = await listen("hide-overlay", () => {
+        showRevision++;
         setIsVisible(false);
         setCaptureReady(false);
         // A notice keeps rendering while it fades. Dropping the transcript here
@@ -222,10 +229,16 @@ const RecordingOverlay: React.FC = () => {
 
   // Elapsed capture timer starts only once microphone samples are flowing.
   useEffect(() => {
-    if (state !== "streaming" || !isVisible || !captureReady) return;
+    if (
+      (state !== "recording" &&
+        (state !== "streaming" || phase !== "listening")) ||
+      !isVisible ||
+      !captureReady
+    )
+      return;
     const id = setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => clearInterval(id);
-  }, [state, isVisible, captureReady]);
+  }, [state, phase, isVisible, captureReady]);
 
   // Stick to the bottom as text streams in — but only while pinned, so a user who
   // has scrolled up to read history isn't yanked back down by the next chunk.
@@ -273,7 +286,7 @@ const RecordingOverlay: React.FC = () => {
   };
 
   const fmtTime = (s: number) =>
-    `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
   const transcribingLabel = modelLoading
     ? t("overlay.loadingModel")
@@ -310,17 +323,21 @@ const RecordingOverlay: React.FC = () => {
     </button>
   );
 
-  // dot (left) | waveform (center) | timer + cancel (right) — same structure for
-  // pill & panel, so the Live morph is a pure width change.
-  const listeningRow = (showTimer: boolean, showCancel: boolean) => (
-    <div className="sbase">
+  const listeningRow = (
+    <div className="sbase slistening">
       <div className="sbase-l">
-        <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
+        <Mic
+          className={`smic ${captureReady ? "ready" : "arming"}`}
+          aria-hidden="true"
+        />
+        {captureReady && (
+          <span className="slistening-label">{t("overlay.listening")}</span>
+        )}
       </div>
       {waveform}
       <div className="sbase-r">
-        {showTimer && <span className="stimer">{fmtTime(elapsed)}</span>}
-        {showCancel && cancelBtn}
+        <span className="stimer">{fmtTime(elapsed)}</span>
+        {cancelBtn}
       </div>
     </div>
   );
@@ -341,6 +358,12 @@ const RecordingOverlay: React.FC = () => {
     <div className="sbase snotice">
       <NoticeBadgeIcon className="nglyph" />
       <span className="nlabel">{noticeTitle}</span>
+    </div>
+  );
+  const completeRow = (
+    <div className="sbase scomplete">
+      <Check className="scompletion-icon" aria-hidden="true" />
+      <span>{t("overlay.completed")}</span>
     </div>
   );
   const noticeProbe = shownNotice && (
@@ -423,7 +446,7 @@ const RecordingOverlay: React.FC = () => {
                     : transcribingLabel,
                   true,
                 )
-              : listeningRow(open, true)}
+              : listeningRow}
         </div>
       </div>
     );
@@ -451,7 +474,9 @@ const RecordingOverlay: React.FC = () => {
           ? noticeRow
           : working
             ? workingRow(workLabel, true)
-            : listeningRow(false, true)}
+            : state === "completed"
+              ? completeRow
+              : listeningRow}
       </div>
     </div>
   );

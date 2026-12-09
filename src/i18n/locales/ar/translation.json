@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "جارٍ الاستماع",
+    "completed": "تم",
     "transcribing": "جاري التفريغ...",
     "processing": "جاري المعالجة...",
     "loadingModel": "جارٍ تحميل النموذج..."

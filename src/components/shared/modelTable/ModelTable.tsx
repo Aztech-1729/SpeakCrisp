@@ -264,11 +264,13 @@ export const ModelTable: React.FC<ModelTableProps> = ({
       <div
         ref={panelRef}
         className={`group/list flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-panel bg-background text-start ${
-          thinEdge ? "border border-line" : "border-[1.5px] border-line-strong"
+          thinEdge ? "glass-surface" : "border-[1.5px] border-line-strong"
         }`}
       >
         {/* The magnifier and input align with the marks and names columns. */}
-        <div className="flex-none border-b border-line px-[6px]">
+        <div
+          className={`flex-none px-[6px] ${thinEdge ? "glass-model-search" : "border-b border-line"}`}
+        >
           <div className="flex h-[46px] items-center gap-[4px] ps-[14px] pe-[4px]">
             <label className="flex h-full min-w-0 flex-1 cursor-text items-center gap-[10px]">
               <span className="grid w-[18px] shrink-0 place-items-center text-ink-3">

@@ -1,5 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
+import SpeakCrispWordmark from "../icons/SpeakCrispWordmark";
 
 interface OnboardingShellProps {
   /** Where this screen is in the flow; no dashes on a standalone screen. */
@@ -31,37 +32,36 @@ export const OnboardingShell: React.FC<OnboardingShellProps> = ({
   return (
     <div
       data-onboarding=""
-      className="h-screen w-full flex overflow-hidden bg-background select-none cursor-default"
+      className="glass-onboarding glass-environment h-screen w-full overflow-hidden select-none cursor-default"
     >
-      {/* Disabled buttons go neutral so the only pink one is the next step.
-          The column is capped so a long row truncates instead of widening. */}
-      <div className="relative m-auto grid h-[600px] w-[720px] shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[48px_1fr_76px] font-ui text-body leading-[1.6] text-text antialiased [&_button:disabled]:border-line [&_button:disabled]:bg-wash [&_button:disabled]:text-ink-3 [&_button:disabled]:opacity-100">
+      <div className="glass-window glass-onboarding-window relative mx-auto grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[48px_minmax(0,1fr)_68px] font-ui text-body leading-[1.6] text-text antialiased [&_button:disabled]:border-line [&_button:disabled]:bg-wash [&_button:disabled]:text-ink-3 [&_button:disabled]:opacity-100">
         <div className="relative flex items-center justify-between ps-[28px] pe-[20px]">
-          {progress ? (
-            <div
-              className="flex gap-[6px]"
-              role="img"
-              aria-label={t("onboarding.shell.progress", {
-                step: progress.index + 1,
-                count: progress.count,
-              })}
-            >
-              {Array.from({ length: progress.count }, (_, i) => (
-                <i
-                  key={i}
-                  className={`h-[4px] rounded-[2px] transition-[width,background-color] duration-300 ease-glide ${
-                    i === progress.index
-                      ? "w-[28px] bg-background-ui"
-                      : i < progress.index
-                        ? "w-[14px] bg-ink-3"
-                        : "w-[14px] bg-line"
-                  }`}
-                />
-              ))}
-            </div>
-          ) : (
-            <span />
-          )}
+          <div className="flex items-center gap-5">
+            <SpeakCrispWordmark />
+            {progress && (
+              <div
+                className="flex gap-[6px]"
+                role="img"
+                aria-label={t("onboarding.shell.progress", {
+                  step: progress.index + 1,
+                  count: progress.count,
+                })}
+              >
+                {Array.from({ length: progress.count }, (_, i) => (
+                  <i
+                    key={i}
+                    className={`h-[4px] rounded-[2px] transition-[width,background-color] duration-300 ease-glide ${
+                      i === progress.index
+                        ? "w-[28px] bg-background-ui"
+                        : i < progress.index
+                          ? "w-[14px] bg-ink-3"
+                          : "w-[14px] bg-line"
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
           {pill}
         </div>
         <div className="min-h-0">{children}</div>

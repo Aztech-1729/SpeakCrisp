@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Escoltant",
+    "completed": "Fet",
     "transcribing": "S'està transcrivint...",
     "processing": "S'està processant...",
     "loadingModel": "S'està carregant el model..."

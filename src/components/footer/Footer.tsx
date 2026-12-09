@@ -12,23 +12,23 @@ interface FooterProps {
 
 const Footer: React.FC<FooterProps> = ({ onShowHistory }) => {
   return (
-    <div className="w-full border-t border-line pt-3">
-      <div className="flex justify-between items-center text-xs px-4 pb-3 text-ink-2">
-        <div className="flex items-center gap-4">
+    <footer className="glass-footer w-full shrink-0">
+      <div className="flex min-w-0 justify-between items-center gap-2 text-xs px-4 py-2.5 text-ink-2">
+        <div className="flex min-w-0 items-center gap-3">
           <ModelSelector />
           <TranscriptionStatus onShowHistory={onShowHistory} />
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <div className="flex items-center gap-1">
             {/* eslint-disable-next-line i18next/no-literal-string */}
             <span>v{version}</span>
           </div>
-          <UpdateChecker />
+          <UpdateChecker className="glass-section-action" />
           <NoticeChip />
         </div>
       </div>
-    </div>
+    </footer>
   );
 };
 

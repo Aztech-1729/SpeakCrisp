@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Lytter",
+    "completed": "Færdig",
     "transcribing": "Transskriberer...",
     "processing": "Behandler...",
     "loadingModel": "Indlæser model..."

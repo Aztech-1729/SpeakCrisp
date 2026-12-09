@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Прослуховування",
+    "completed": "Готово",
     "transcribing": "Обробка...",
     "processing": "Постобробка...",
     "loadingModel": "Завантаження моделі..."

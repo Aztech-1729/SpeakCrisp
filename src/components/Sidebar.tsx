@@ -5,9 +5,9 @@ import {
   FlaskConical,
   History,
   Info,
-  Mic,
+  Layers,
+  SlidersHorizontal,
   Sparkles,
-  Cpu,
 } from "lucide-react";
 import SpeakCrispWordmark from "./icons/SpeakCrispWordmark";
 import type { AppSettings } from "@/bindings";
@@ -41,7 +41,7 @@ interface SectionConfig {
 export const SECTIONS_CONFIG = {
   general: {
     labelKey: "sidebar.general",
-    icon: Mic,
+    icon: Cog,
     component: GeneralSettings,
     enabled: () => true,
   },
@@ -53,13 +53,13 @@ export const SECTIONS_CONFIG = {
   },
   models: {
     labelKey: "sidebar.models",
-    icon: Cpu,
+    icon: Layers,
     component: ModelsSettings,
     enabled: () => true,
   },
   advanced: {
     labelKey: "sidebar.advanced",
-    icon: Cog,
+    icon: SlidersHorizontal,
     component: AdvancedSettings,
     enabled: () => true,
   },
@@ -102,13 +102,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <nav
       aria-label={t("settings.general.title")}
-      className="flex h-full w-14 shrink-0 flex-col items-center border-e border-line bg-wash px-2 min-[600px]:w-[10.75rem] min-[600px]:px-3"
+      className="glass-sidebar flex h-full shrink-0 flex-col items-center"
     >
-      <SpeakCrispWordmark
-        className="my-5 w-full justify-center min-[600px]:justify-start min-[600px]:px-1"
-        compact
-      />
-      <div className="flex w-full min-h-0 flex-col gap-1 overflow-y-auto border-t border-line pt-3 pb-2">
+      <SpeakCrispWordmark className="glass-sidebar-brand w-full justify-center min-[600px]:justify-start" />
+      <div className="flex w-full min-h-0 flex-col gap-1 overflow-y-auto pb-2">
         {availableSections.map((section) => {
           const Icon = section.icon;
           const isActive = activeSection === section.id;
@@ -120,11 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               aria-current={isActive ? "page" : undefined}
               aria-label={t(section.labelKey)}
               title={t(section.labelKey)}
-              className={`flex min-h-10 w-full shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-lg px-2.5 text-start transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-logo-primary min-[600px]:justify-start ${
-                isActive
-                  ? "bg-logo-primary/25 font-semibold text-text"
-                  : "text-ink-2 hover:bg-line hover:text-text"
-              }`}
+              className="glass-nav-item flex w-full shrink-0 cursor-pointer items-center justify-center gap-2.5 text-start transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-logo-primary min-[600px]:justify-start"
               onClick={() => onSectionChange(section.id)}
             >
               <Icon aria-hidden="true" className="size-[18px] shrink-0" />

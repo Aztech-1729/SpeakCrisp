@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "กำลังฟัง",
+    "completed": "เสร็จแล้ว",
     "transcribing": "กำลังถอดเสียง...",
     "processing": "กำลังประมวลผล...",
     "loadingModel": "กำลังโหลดโมเดล..."

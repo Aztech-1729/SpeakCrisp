@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Đang nghe",
+    "completed": "Hoàn tất",
     "transcribing": "Đang chuyển đổi...",
     "processing": "Đang xử lý...",
     "loadingModel": "Đang tải mô hình..."

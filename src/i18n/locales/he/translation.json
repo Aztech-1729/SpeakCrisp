@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "מתבצעת האזנה",
+    "completed": "הושלם",
     "transcribing": "מתמלל...",
     "processing": "מעבד...",
     "loadingModel": "טוען מודל..."

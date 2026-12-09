@@ -977,6 +977,8 @@
     }
   },
   "overlay": {
+    "listening": "Poslouchám",
+    "completed": "Hotovo",
     "transcribing": "Přepisuji...",
     "processing": "Zpracovávám...",
     "loadingModel": "Načítání modelu..."
