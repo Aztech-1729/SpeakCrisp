@@ -3,11 +3,13 @@ on:
   pull_request:
     paths:
       - "scripts/*benchmark*.py"
+      - "BENCHMARKS.md"
       - ".github/workflows/asr-benchmark.yml"
   push:
     branches: [speakcrisp]
     paths:
       - "scripts/*benchmark*.py"
+      - "BENCHMARKS.md"
       - ".github/workflows/asr-benchmark.yml"
 jobs:
   benchmark-unit-tests:
