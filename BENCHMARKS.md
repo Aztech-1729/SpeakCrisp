@@ -54,3 +54,32 @@ python scripts/model_benchmark.py C:\bench summarize
 ```
 
 Run batch for `parakeet`, `flex`, `nemotron`, `pair`, and `qwen` on each device. Run live for `nemotron` on each device. The output includes per-clip JSON Lines and the grouped data used by the app. The shipped aggregate is in [benchmark-results.json](src/lib/models/benchmark-results.json).
+
+## Hinglish diagnostic protocol
+
+The published table above is the original 12-clip run; do not reinterpret it as a new accuracy result. New runs disable filler removal as well as translation and Roman Hindi formatting. Use a fresh work directory for new runs; a manifest fingerprints the executable, scorer, dataset, audio, and effective benchmark settings. Optional repeated `--artifact MODEL_ID=PATH` arguments record SHA-256 hashes of operator-supplied model files (not proof that the engine bound those paths). Capture the actual engine version and model path separately when reporting a run. Never combine old and new protocol results.
+
+```powershell
+python scripts/model_benchmark.py C:\bench-v2 prepare --mixed-limit 500
+python scripts/model_benchmark.py C:\bench-v2 run C:\bench-app\speakcrisp.exe flex 0 batch
+python scripts/model_benchmark.py C:\bench-v2 run C:\bench-app\speakcrisp.exe flexhi 0 batch
+python scripts/model_benchmark.py C:\bench-v2 run C:\bench-app\speakcrisp.exe flexen 0 batch
+python scripts/model_benchmark.py C:\bench-v2 run C:\bench-app\speakcrisp.exe triple 0 batch
+python scripts/model_benchmark.py C:\bench-v2 rescore
+```
+
+If fewer than 500 eligible clips exist, prepare fails rather than silently shrinking the test. Mixed clips are selected round-robin across source recordings; this is an evaluation sample, not proof of training-set independence. Use recording-disjoint development and held-out manifests for tuning, and collect a separate consented developer-dictation corpus. The first 12 selections reproduce the original selection order. Run the same variants on CPU; `core`, `qwenlarge`, and `whisperturbo` are additional comparison configurations. Install their exact catalog files before running. The `triple` variant uses Qwen3-ASR 1.7B as the optional companion, not as a verified improvement.
+
+`rescore` reports strict word substitutions, deletions, insertions, correct counts, per-script breakdown, nonempty/decode-failure counts, and per-clip alignments. Script buckets are not language IDs. An optional independently reviewed, clip-scoped alias file measures script-equivalent errors separately:
+
+```json
+{"clip-id": {"code": ["कोड"], "fix": ["फिक्स"]}}
+```
+
+Pass `--aliases PATH` to rescore. The alias-aware metric is a conservative diagnostic, **not** the official MUCS T-WER implementation; publish strict WER beside it and report alias coverage. Review aliases without inspecting model hypotheses, reject ambiguous matches, and do not treat paraphrases or translated words as correct. Raw results remain unchanged.
+
+### Native-engine validation gate
+
+Compare the upstream Indic Flex reference implementation, an unquantized GGUF conversion, and Q8 on identical PCM and prompts. Log the actual language hint, prompt tokens, decoder stop reason and bound backend. Do not advertise native mixed-script support until the converter and C++ engine implement the model's actual prompt contract and CPU/Vulkan parity is established. Benchmark code-switch routing, single-word loanwords, short and long utterances, low-VRAM fallback, and generation-limit retries. Keep the current production behavior until a candidate demonstrates improved held-out WER without latency or monolingual accuracy regressions.
+
+Run offline harness regressions with `python -m unittest discover -s scripts -p "test_benchmark_metrics.py"`.

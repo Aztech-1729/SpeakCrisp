@@ -4,6 +4,7 @@ import argparse
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import math
 from pathlib import Path
 import random
@@ -11,7 +12,7 @@ import re
 import statistics
 import struct
 import subprocess
-import unicodedata
+from benchmark_metrics import align, word_errors
 from urllib.request import Request, urlopen
 import wave
 
@@ -28,13 +29,23 @@ NEMOTRON = (
     "/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf"
 )
 QWEN = "handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf"
+CORE = "adidsh/indic-transcribe-core-int8-onnx/indic_transcribe_core-q8_0.gguf"
+QWEN_LARGE = "handy-computer/Qwen3-ASR-1.7B-gguf/Qwen3-ASR-1.7B-Q8_0.gguf"
+WHISPER_TURBO = "handy-computer/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-Q8_0.gguf"
 PAIR = {"english": PARAKEET, "hindi": FLEX}
+TRIPLE = {**PAIR, "mixed": QWEN_LARGE}
 MODELS = {
     "parakeet": PARAKEET,
     "flex": FLEX,
     "nemotron": NEMOTRON,
     "pair": FLEX,
     "qwen": QWEN,
+    "core": CORE,
+    "qwenlarge": QWEN_LARGE,
+    "whisperturbo": WHISPER_TURBO,
+    "flexhi": FLEX,
+    "flexen": FLEX,
+    "triple": FLEX,
 }
 LANGUAGES = {
     "parakeet": {"en"},
@@ -42,6 +53,12 @@ LANGUAGES = {
     "nemotron": {"en", "hi"},
     "pair": {"en", "hi", "mixed"},
     "qwen": {"en", "hi", "mixed"},
+    "core": {"hi", "mixed"},
+    "qwenlarge": {"en", "hi", "mixed"},
+    "whisperturbo": {"en", "hi", "mixed"},
+    "flexhi": {"mixed"},
+    "flexen": {"mixed"},
+    "triple": {"en", "hi", "mixed"},
 }
 ROWS = (0, 8, 17, 25, 33, 42, 50, 58, 67, 75, 83, 92)
 LIVE_CLIPS = {
@@ -119,7 +136,7 @@ def load_fleurs(work, language, config):
     }
 
 
-def load_mucs(work):
+def load_mucs(work, limit=12):
     cached = work / "mucs.jsonl"
     if not cached.exists():
         cached.write_bytes(read_url(f"{MUCS}/manifests/mucs2021_hi_en.jsonl"))
@@ -133,21 +150,30 @@ def load_mucs(work):
             and re.search("[A-Za-z]", reference)
             and re.search("[\u0900-\u097f]", reference)
         ):
-            recordings.setdefault(recording, row)
+            recordings.setdefault(recording, []).append(row)
+    # Round-robin across recordings before taking more from the same recording.
+    chosen = []
+    depth = 0
+    while len(chosen) < limit:
+        batch = [rows[depth] for rows in recordings.values() if len(rows) > depth]
+        if not batch:
+            raise ValueError(f"only {len(chosen)} eligible mixed clips; requested {limit}")
+        chosen.extend(batch[:limit - len(chosen)])
+        depth += 1
     return {
         row["id"]: (row["reference_text"], f"{MUCS}/{row['audio_path'].removeprefix('../')}")
-        for row in list(recordings.values())[:12]
+        for row in chosen
     }
 
 
-def prepare(work):
+def prepare(work, mixed_limit=12):
     clips = {}
     audio = work / "audio"
     audio.mkdir(parents=True, exist_ok=True)
     for language, items in (
         ("en", load_fleurs(work, "en", "en_us")),
         ("hi", load_fleurs(work, "hi", "hi_in")),
-        ("mixed", load_mucs(work)),
+        ("mixed", load_mucs(work, mixed_limit)),
     ):
 
         def prepare_clip(item):
@@ -181,37 +207,71 @@ def prepare(work):
     write_json(work / "clips.json", clips)
 
 
-def words(text):
-    # Preserve Indic combining marks with their letters. Ignore formatting
-    # controls and apostrophes, and compare Unicode decimal digits uniformly.
-    parts = []
-    for char in unicodedata.normalize("NFC", text.casefold()):
-        category = unicodedata.category(char)
-        if category == "Nd":
-            parts.append(str(unicodedata.decimal(char)))
-        elif category[0] in "LMN":
-            parts.append(char)
-        elif char not in "'’" and category != "Cf":
-            parts.append(" ")
-    return "".join(parts).split()
-
-
-def word_errors(reference, actual):
-    expected, spoken = words(reference), words(actual)
-    row = list(range(len(spoken) + 1))
-    for i, word in enumerate(expected, 1):
-        previous, row = row, [i]
-        for j, other in enumerate(spoken, 1):
-            row.append(
-                min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (word != other))
-            )
-    return row[-1], len(expected)
-
-
 def write_json(path, data):
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def sha256_file(path):
+    with path.open("rb") as source:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+def settings_for(model, language):
+    auto = model in ("pair", "triple") or language == "mixed"
+    selection = {"flexhi": "hi", "flexen": "en"}.get(model, "auto" if auto else language)
+    return {
+        "selected_model": MODELS[model],
+        "selected_language": selection,
+        "spoken_languages": ["en", "hi"] if auto else [language],
+        "bilingual_models": {"pair": PAIR, "triple": TRIPLE}.get(model),
+        "romanize_hindi": False,
+        "translate_to_english": False,
+        "automatic_translation": "off",
+        "filler_word_removal_enabled": False,
+    }
+
+
+def run_metadata(args, exe, clips):
+    model_ids = {MODELS[args.model]}
+    model_ids.update(({"pair": PAIR, "triple": TRIPLE}.get(args.model) or {}).values())
+    artifacts = {}
+    for item in args.artifact:
+        model_id, sep, path = item.partition("=")
+        if not sep or model_id not in model_ids or model_id in artifacts:
+            raise ValueError("--artifact must be a unique selected MODEL_ID=PATH")
+        file = Path(path).resolve(strict=True)
+        artifacts[model_id] = {"path": str(file), "sha256": sha256_file(file)}
+    return {
+        "schema": 2, "executable_sha256": sha256_file(exe),
+        "harness_sha256": sha256_file(Path(__file__)),
+        "metrics_sha256": sha256_file(Path(__file__).with_name("benchmark_metrics.py")),
+        "clips_sha256": sha256_file(args.work / "clips.json"),
+        "audio_sha256": {key: sha256_file(args.work / "audio" / f"{key}.wav")
+                         for key, clip in clips.items()
+                         if clip["language"] in LANGUAGES[args.model]},
+        "model": args.model, "model_ids": sorted(model_ids),
+        "device": args.device, "mode": args.mode,
+        "settings": {language: settings_for(args.model, language)
+                     for language in sorted(LANGUAGES[args.model])},
+        # Caller-attested files, not proof of the engine's actual loaded file.
+        "supplied_model_artifacts": artifacts,
+    }
+
+
+def verify_resume(output, metadata):
+    manifest = output.with_suffix(".manifest.json")
+    if manifest.exists():
+        if json.loads(manifest.read_bytes()) != metadata:
+            raise ValueError("benchmark inputs changed; use a new work directory")
+    elif output.exists():
+        raise ValueError("legacy result has no provenance; use a new work directory")
+    else:
+        write_json(manifest, metadata)
 
 
 def run(args):
@@ -224,6 +284,7 @@ def run(args):
     store = profile / "Data" / "settings_store.json"
     clips = json.loads((args.work / "clips.json").read_bytes())
     output = args.work / f"{args.model}-{args.device}-{args.mode}.jsonl"
+    verify_resume(output, run_metadata(args, exe, clips))
     done = (
         {json.loads(line)["clip"] for line in output.read_bytes().splitlines()}
         if output.exists()
@@ -235,16 +296,7 @@ def run(args):
             continue
         if args.mode == "live" and clip["condition"] != "noise" and identifier not in LIVE_CLIPS:
             continue
-        auto = args.model == "pair" or language == "mixed"
-        settings = {
-            "selected_model": MODELS[args.model],
-            "selected_language": "auto" if auto else language,
-            "spoken_languages": ["en", "hi"] if auto else [language],
-            "bilingual_models": PAIR if args.model == "pair" else None,
-            "romanize_hindi": False,
-            "translate_to_english": False,
-            "automatic_translation": "off",
-        }
+        settings = settings_for(args.model, language)
         write_json(store, {"settings": settings})
         wav = args.work.resolve() / "audio" / f"{identifier}.wav"
         mode = ["--replay-live"] if args.mode == "live" else ["--repeat", "2"]
@@ -264,6 +316,10 @@ def run(args):
             raise RuntimeError(f"{identifier}: app returned no JSON")
         text = data["live"]["text"] if args.mode == "live" else data["text"]
         data["errors"], data["words"] = word_errors(clip["reference"], text)
+        data["diagnostics"] = align(clip["reference"], text)
+        data["reference"] = clip["reference"]
+        data["benchmark_settings"] = settings
+        data["decoder_stderr"] = result.stderr.decode("utf-8", errors="replace")[-16000:]
         if args.mode == "live":
             data["previewErrors"], _ = word_errors(clip["reference"], data["live"]["last_preview"])
         data.update(clip=identifier, language=language, condition=clip["condition"])
@@ -275,6 +331,59 @@ def run(args):
             + (" (decode failed)" if data.get("transcribe_error") else ""),
             flush=True,
         )
+
+
+def rescore(work, aliases_path=None):
+    """Rescore raw JSONL without running the engine or rewriting the baseline."""
+    clips = json.loads((work / "clips.json").read_bytes())
+    aliases = json.loads(aliases_path.read_bytes()) if aliases_path else {}
+    if not isinstance(aliases, dict) or not set(aliases).issubset(clips):
+        raise ValueError("aliases must be keyed by known clip IDs")
+    # Validate even aliases for clips not present in a given result file.
+    from benchmark_metrics import reviewed_aliases
+    for key, mapping in aliases.items():
+        reviewed_aliases(clips[key]["reference"], mapping)
+    report = {}
+    for path in sorted(work.glob("*-*-*.jsonl")):
+        model, device, mode = path.stem.split("-")
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        if len({row["clip"] for row in rows}) != len(rows):
+            raise ValueError(f"duplicate clips in {path}")
+        groups = {}
+        for row in rows:
+            clip = clips[row["clip"]]
+            if row.get("reference", clip["reference"]) != clip["reference"]:
+                raise ValueError(f"reference changed for {row['clip']}")
+            text = row["live"]["text"] if mode == "live" else row["text"]
+            group_key = (clip["language"], clip["condition"], row["bound_backend"])
+            group = groups.setdefault(group_key, [])
+            strict = align(clip["reference"], text)
+            aware = align(clip["reference"], text, aliases.get(row["clip"]))
+            group.append(dict(clip=row["clip"], strict=strict, alias_aware=aware,
+                              nonempty=bool(text.strip()),
+                              decode_error=bool(row.get("transcribe_error"))))
+        for (language, condition, backend), group in groups.items():
+            totals = {}
+            for metric in ("strict", "alias_aware"):
+                total = {field: sum(item[metric][field] for item in group)
+                         for field in ("errors", "words", "substitutions", "deletions",
+                                       "insertions", "correct", "alias_reference_words")}
+                total["wer"] = total["errors"] / total["words"] if total["words"] else None
+                by_script = {}
+                for item in group:
+                    for bucket, counts in item[metric]["by_script"].items():
+                        target = by_script.setdefault(bucket, {})
+                        for field, count in counts.items():
+                            target[field] = target.get(field, 0) + count
+                total["by_script"] = by_script
+                totals[metric] = total
+            report.setdefault(model, []).append(dict(
+                device=int(device), mode=mode, language=language, condition=condition,
+                backend=backend, clips=len(group),
+                nonempty=sum(item["nonempty"] for item in group),
+                decode_errors=sum(item["decode_error"] for item in group),
+                **totals, details=group))
+    return report
 
 
 def summarize(work):
@@ -304,7 +413,7 @@ def summarize(work):
                     afterStopMs=median(row["live"]["after_stop_ms"] for row in group),
                 )
             else:
-                completed = [row for row in group if row["text"].strip()]
+                completed = [row for row in group if row["text"].strip() and len(row["transcribe_ms"]) >= 2]
                 warm_seconds = sum(row["transcribe_ms"][1] for row in completed) / 1000
                 stats.update(
                     finalizedClips=len(completed),
@@ -328,17 +437,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("prepare")
+    prep = commands.add_parser("prepare")
+    prep.add_argument("--mixed-limit", type=int, default=12)
+    scorer = commands.add_parser("rescore")
+    scorer.add_argument("--aliases", type=Path)
     commands.add_parser("summarize")
     runner = commands.add_parser("run")
     runner.add_argument("exe", type=Path)
     runner.add_argument("model", choices=MODELS)
     runner.add_argument("device", type=int)
     runner.add_argument("mode", choices=["batch", "live"])
+    runner.add_argument("--artifact", action="append", default=[], metavar="MODEL_ID=PATH")
     arguments = parser.parse_args()
     if arguments.action == "prepare":
-        prepare(arguments.work)
+        if arguments.mixed_limit < 1:
+            parser.error("--mixed-limit must be positive")
+        prepare(arguments.work, arguments.mixed_limit)
     elif arguments.action == "run":
         run(arguments)
+    elif arguments.action == "rescore":
+        print(json.dumps(rescore(arguments.work, arguments.aliases), ensure_ascii=False, indent=2))
     else:
         summarize(arguments.work)
