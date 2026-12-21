@@ -73,7 +73,7 @@ If fewer than 500 eligible clips exist, prepare fails rather than silently shrin
 `rescore` reports strict word substitutions, deletions, insertions, correct counts, per-script breakdown, nonempty/decode-failure counts, and per-clip alignments. Script buckets are not language IDs. An optional independently reviewed, clip-scoped alias file measures script-equivalent errors separately:
 
 ```json
-{"clip-id": {"code": ["कोड"], "fix": ["फिक्स"]}}
+{ "clip-id": { "code": ["कोड"], "fix": ["फिक्स"] } }
 ```
 
 Pass `--aliases PATH` to rescore. The alias-aware metric is a conservative diagnostic, **not** the official MUCS T-WER implementation; publish strict WER beside it and report alias coverage. Review aliases without inspecting model hypotheses, reject ambiguous matches, and do not treat paraphrases or translated words as correct. Raw results remain unchanged.
